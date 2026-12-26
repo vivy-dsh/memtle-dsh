@@ -146,7 +146,7 @@ export function createTools(service) {
         + 'previous conversations and "what did we decide about X"); action:"recall" browses recent entries in one room '
         + '(`project`) by time — the deterministic way to answer "what have we been doing in room X". '
         + 'A memory card prints `#e4k2p`: that id is addressed exactly with memory_browse action:"entry" id:"e4k2p", '
-        + 'no search involved. Every search result carries a similarity score; mode=keyword means the embedding backend '
+        + 'no search involved. Semantic hits carry cosine scores. Mixed results also include keyword and recent evidence; mode=keyword means the embedding backend '
         + 'was unavailable.',
       parameters: parameters({
         action: { type: 'string', enum: ['search', 'recall'], description: 'search = by meaning; recall = recent entries in a room, by time.' },

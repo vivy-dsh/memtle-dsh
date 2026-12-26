@@ -31,7 +31,7 @@ export function mountMemory(ctx, storageKey, home = projectHome(process.env)) {
   const legacySessionFile = resolveComponentPath(env, 'DSH_SESSION_LEGACY_FILE', join(inboxDir, 'social-v2.json'), { label: '旧会话记忆文件' })
   const biliMemory = createBiliMemory({ stateDir: dataDir, dshHome: home, qqDynamicsCacheFile: biliDynamicsCache })
   if (!existsSync(biliMemory.paths.publication)) biliMemory.ensureRoleFreeOutputs()
-  const service = createMemoryService({ stateDir, biliMemory, qqFeedFile, alignmentFile,
+  const service = createMemoryService({ stateDir, drainOnEntry: Boolean(storageKey), biliMemory, qqFeedFile, alignmentFile,
     qqConfigFile: env.SURFCHANNEL_QQ_CONFIG || env.SURFCORE_QQ_CONFIG || env.SURFCHANNEL_QQ_ROOT || env.SURFCHANNEL_DIR
       ? null : join(home, 'surfchannel', 'qq', 'config.json'),
     subject: () => storageKey ?? resolveSubject({ env, webServer: ctx.webServer }),

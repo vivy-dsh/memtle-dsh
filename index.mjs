@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { localStorageKey } from './_shared/local-storage.mjs'
 import { mountMemory } from './memory/src/index.mjs'
 import { mountPalace } from './dsh-mempalace/src/index.mjs'
+import { readCardRecords } from './dsh-actmem-recap/src/cards.mjs'
 import * as recap from './dsh-actmem-recap/src/index.mjs'
 
 export const name = 'dsh-memtle'
@@ -14,7 +15,8 @@ export function apply(ctx, config = {}) {
   const path = process.env.DSH_HOME?.trim() || '~/.dsh'
   const home = path === '~' ? homedir() : /^~[\\/]/.test(path) ? join(homedir(), path.slice(2)) : resolve(path)
   const key = localStorageKey(home, process.env)
-  mountPalace(ctx, config.palace, key, home)
+  const palace = mountPalace(ctx, config.palace, key, home)
+  palace.readRecentCards = () => readCardRecords(join(home, 'actmem-recap'), { limit: 5 })
   mountMemory(ctx, key, home)
   ctx.inject(recap.inject, child => recap.mountRecap(child, config.recap, home))
 }

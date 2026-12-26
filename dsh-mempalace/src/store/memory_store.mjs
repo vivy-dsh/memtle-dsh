@@ -1189,6 +1189,31 @@ export class MemoryStore {
       this.lastEmbeddingError = error?.message ?? String(error)
     }
 
+    // Model-facing evidence only. The panel retains its calibrated similarity floor.
+    if (evidenceRanking && semantic?.length && this.ftsEnabled && options.hybrid !== false) {
+      const lexical = dropSensitive(this.#searchKeyword(text, project, topic, fetchLimit, false))
+      // Short cards only nominate an already visible full archive. Never return an unfiltered gist.
+      const hints = new Set((options.recentCards ?? [])
+        .filter(card => card.entryId && queryCoverage(text, String(card.gist ?? '')).shared >= 2)
+        .map(card => 'arch_card_' + card.entryId + '_r1'))
+      const recent = !hints.size ? [] : this.recall({
+        project, topic, excludeSensitive, n_results: 5,
+      }).results.filter(row => row.source === 'actmem-archive' &&
+        hints.has(row.archive_id))
+      const ranked = []
+      for (let i = 0; i < Math.max(semantic.length, lexical.length); i++) {
+        if (lexical[i]) ranked.push(lexical[i])
+        if (semantic[i]) ranked.push(semantic[i])
+        if (i === 0 && recent.length) ranked.push(recent[0])
+      }
+      const unique = new Map()
+      for (const row of ranked) if (!unique.has(row.id)) unique.set(row.id, row)
+      return {
+        query: text, filters: { project, topic }, mode: lexical.length || recent.length ? 'mixed' : 'semantic',
+        vector_signal: this.lastVectorSignal,
+        results: collapseChunks(dropSensitive([...unique.values()]), true),
+      }
+    }
     if (semantic && semantic.length > 0) {
       const missing = fetchLimit - semantic.length
       const extra = missing > 0 && this.ftsEnabled

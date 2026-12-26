@@ -13,7 +13,11 @@ dsh plugin --profile web add "link:$(node -p 'process.cwd()')"
 
 如果平时用 npx 启动 DSH，把上面的 dsh 换成 npx @deepseek-ai/dsh。也可直接将 link: 后的内容换成本仓库根目录绝对路径。安装后用 dsh web 启动。保留源码目录，更新后重跑 npm ci 并重启。npm ci 会生成统一的客户端入口，安装时请保留本包的 prepare 脚本。
 
-空白目录无需配置身份、Superagent、DIVA 或外部 API。记忆卡和记忆宫殿可手工写入和检索。自动生成回顾需要 DSH 内配置可用的模型。写入带原文的卡片后，后台任务负责归档，原文不会同步出现在搜索结果里。
+空白目录无需配置身份、Superagent、DIVA 或外部 API。记忆卡和记忆宫殿可手工写入和检索。自动生成回顾需要 DSH 内配置可用的模型。统一插件写入带原文的卡片后立即调度归档，失败由定时维护重试。写入回执与检索可见之间可能有短暂延迟。
+
+本地向量模型默认缓存到 `$DSH_HOME/mempalace/models`，可在 `$DSH_HOME/mempalace/config.json` 指定 `modelCacheDir`。首次下载需要能访问模型源。离线安装可预先复制完整的 `Xenova/all-MiniLM-L6-v2` 目录到缓存根目录，保留 tokenizer、config 和 onnx 文件。加载期间可用关键词检索，模型就绪后补建归档索引。
+
+Agent 使用 memory_search 按语义和关键词交替取候选。最近五张卡片仅用于提名匹配的可见归档，仍按房间、主题和敏感内容规则筛选。不会把五张摘要直接加入每次回答。
 
 - 同一 DSH_HOME 下的 profile 共用本地存储。不同使用者应使用不同的私有主目录。归档协议所需的内部标识首次启动时自动保存在 memtle/storage-key。备份或迁移时保留整个主目录。
 - DIVA 继续使用分组件入口。不要在已有三个拆分插件的 profile 上叠加统一入口，也不要混用不同身份的旧库。原先显式绑定过的存储须保留原绑定。

@@ -59,3 +59,40 @@ test('a clean home needs no user identity, survives restart and never switches s
   writeFileSync(join(a, 'memtle/storage-key'), 'broken')
   assert.throws(() => localStorageKey(a, {}), /mismatch/)
 })
+
+test('committed card triggers delivery and cold vectors catch up without a maintenance tick', async t => {
+  const { createMemoryService } = await import('../memory/src/service.mjs')
+  const { MempalaceService } = await import('../dsh-mempalace/src/service.mjs')
+  const { resolveConfig } = await import('../dsh-mempalace/src/config.mjs')
+  const home = mkdtempSync(join(tmpdir(), 'memtle-delivery-'))
+  const subject = () => localStorageKey(home, {})
+  const palace = new MempalaceService({ stateDir: join(home, 'mempalace'), config: resolveConfig({}, {}), subject })
+  const gate = Promise.withResolvers()
+  let ready = false
+  palace.embeddings.embedIfReady = async () => {
+    if (!ready) throw Error('cold')
+    const v = new Float32Array(palace.embeddings.dim)
+    v[0] = 1
+    return v
+  }
+  palace.embeddings.status = () => ({ embedding: ready ? 'ready' : 'loading' })
+  palace.embeddings.probe = async () => { await gate.promise; ready = true; return { ok: true } }
+  const memory = createMemoryService({ stateDir: join(home, 'memory'), subject, drainOnEntry: true,
+    archiveSend: (url, body) => url === '/archive/status'
+      ? palace.archiveStatus(body.archive_ids) : palace.archiveCommit(body) })
+  t.after(async () => { gate.resolve(); await memory.dispose(); await palace.dispose() })
+  const text = 'Atlas launch schedules'
+  const result = await memory.action('add', { text, room:'Atlas', entryId:'cd67',
+    entry:{ id:'cd67', text, topic:'release', turn:1 }, sessionId:'launch' })
+  assert(result.ok)
+  for (let i=0; i<200 && !memory.archiveOutStatus().receipts; i++)
+    await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(memory.archiveOutStatus().receipts, 1)
+  assert.equal(palace.store.countAll(), 1)
+  assert(palace.archiveWarmup)
+  gate.resolve()
+  await palace.archiveWarmup
+  assert.equal(palace.store.db.prepare('SELECT count(*) n FROM memories WHERE embedded = 1').get().n, 1)
+  await memory.drainArchives()
+  assert.equal(palace.store.countAll(), 1)
+})

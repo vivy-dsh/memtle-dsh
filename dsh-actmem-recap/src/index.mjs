@@ -317,7 +317,7 @@ async function generateAndStore(ctx, session, { options, home, card, store, cove
     }
   }
 
-  const roomLines = roomPromptLines(rooms, { limit: options.rooms.promptLimit, idleDays: options.rooms.idleDays })
+  const roomLines = companion ? roomPromptLines(rooms, { limit: options.rooms.promptLimit, idleDays: options.rooms.idleDays }) : []
   const { prompt, historyBytes } = buildCardPrompt(cells, {
     companion, roomLines,
     maxTurns: options.historyMaxTurns,

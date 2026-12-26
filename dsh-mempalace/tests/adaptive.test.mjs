@@ -91,3 +91,37 @@ test('entry index handles imported case and numeric revisions with equal timesta
   assert.equal(db.entryById('#Test').content,'latest')
   assert.equal(db.entryById('test1').content,'different')
 })
+
+test('mixed evidence reserves lexical, semantic and visible recent sources without injecting card text', async t=>{
+  const db=await open(t)
+  db.embed=async text=>{
+    const v=new Float32Array(db.embeddingDim)
+    v[text.startsWith('translation') || text==='cinnamon pastry' ? 0 : 1]=1
+    return v
+  }
+  await put(db,'m001_r1','translation 桂皮酥')
+  await put(db,'m002_r1','cinnamon recipe')
+  await put(db,'m003_r1','最新烘焙说明')
+  await put(db,'m004_r1','SYNTHETIC_HIDDEN cinnamon')
+  await put(db,'m005_r1','cinnamon other room','other')
+  const options={project:'library',evidenceRanking:true,excludeSensitive:true,n_results:3,
+    recentCards:['m004','m005','m003'].map(entryId=>({entryId,gist:'cinnamon pastry private-gist'}))}
+  const result=await db.search('cinnamon pastry',options)
+  assert.equal(result.mode,'mixed')
+  assert.deepEqual(result.results.map(x=>x.text),['cinnamon recipe','translation 桂皮酥','最新烘焙说明'])
+  assert.doesNotMatch(JSON.stringify(result),/private-gist|SYNTHETIC_HIDDEN|other room/)
+  const offline=await db.search('cinnamon pastry',{...options,localOnly:true})
+  assert.equal(offline.mode,'keyword')
+  assert.deepEqual(offline.results.map(x=>x.text),['cinnamon recipe'])
+})
+
+test('local model cache follows stateDir unless explicitly configured',async t=>{
+  const {MempalaceService}=await import('../src/service.mjs')
+  const {resolveConfig}=await import('../src/config.mjs')
+  const stateDir=mkdtempSync(join(tmpdir(),'palace-cache-'))
+  for(const modelCacheDir of ['',join(stateDir,'custom')]){
+    const service=new MempalaceService({stateDir,config:resolveConfig({modelCacheDir},{})})
+    t.after(()=>service.dispose())
+    assert.equal(service.embeddings.status().cacheDir,modelCacheDir||join(stateDir,'models'))
+  }
+})

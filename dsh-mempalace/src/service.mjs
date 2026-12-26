@@ -51,7 +51,7 @@ export class MempalaceService {
 
   #createEmbeddings() {
     return createEmbeddingSource({
-      config: this.config,
+      config: { ...this.config, modelCacheDir: this.config.modelCacheDir || path.join(this.stateDir, 'models') },
       home: this.home,
       resolveKey: this.resolveKey,
       fetch: this.fetch,
@@ -116,6 +116,11 @@ export class MempalaceService {
         throw error
       }
       this.store = store
+      const cache = this.config.modelCacheDir || path.join(this.stateDir, 'models')
+      if (this.embeddings.source === 'local' && store.countAll() &&
+          fs.existsSync(path.join(cache, this.config.embeddingModel, 'config.json'))) {
+        this.#catchUpLocal(store)
+      }
       this.state = 'ready'
       this.readyError = null
       this.readyHint = null
@@ -194,7 +199,9 @@ export class MempalaceService {
     // otherwise, mirroring `recall`. The panel passes `excludeSensitive: false` explicitly
     // when it shows the read-only archive, because that is the user reading their own data.
     const excludeSensitive = options.excludeSensitive !== false && this.config.searchExcludeSensitive !== false
-    return this.#withStore(store => store.search(query, { ...options, excludeSensitive }))
+    const recentCards = options.evidenceRanking && options.recent !== false && !options.localOnly
+      ? this.readRecentCards?.() : undefined
+    return this.#withStore(store => store.search(query, { ...options, excludeSensitive, recentCards }))
   }
 
   async checkDuplicate(content, threshold) {
@@ -467,12 +474,22 @@ export class MempalaceService {
     return this.#withStore(store => store.rollbackKnowledge({ ...body, subjectId }))
   }
 
+  #catchUpLocal(store) {
+    if (this.archiveWarmup) return
+    const source = this.embeddings
+    this.archiveWarmup = source.probe().then(probe => {
+      if (probe.ok && this.state === 'ready' && this.embeddings === source && this.store === store) return this.reindex()
+    }).catch(error => this.logger.warn?.(errorMessage(error)))
+      .finally(() => { this.archiveWarmup = null })
+  }
+
   async archiveCommit(body) {
     const subjectId = await this.#localSubject()
     return this.#withStore(async store => {
       const request = readArchiveRequest(body, { subjectId, limits: this.#archiveLimits() })
       const result = await commitArchive(store, { subjectId: request.subjectId, items: request.items, now: Date.now() })
       if (result.results.some(entry => entry.state === 'archived')) store.invalidateWakeup()
+      if (this.embeddings.source === 'local' && this.embeddings.status().embedding === 'loading') this.#catchUpLocal(store)
       return result
     })
   }

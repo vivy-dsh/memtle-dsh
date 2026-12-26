@@ -124,6 +124,7 @@ export function mountPalace(ctx, pluginConfig = {}, storageKey, home = process.e
     disposeHttp()
     await service.dispose()
   }, 'dsh-mempalace: dispose data layer')
+  return service
 }
 
 function isWorker(agent) {

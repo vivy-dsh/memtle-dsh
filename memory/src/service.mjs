@@ -63,7 +63,7 @@ function normalizeSlangConfig(raw = {}) {
 }
 
 /** Owns all writes to the memory card and event journal. */
-export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = null, alignmentFile = null, qqConfigFile = null, notifyOwner = null, subject = null, archiveSend = null, now = () => Date.now() }) {
+export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = null, alignmentFile = null, qqConfigFile = null, notifyOwner = null, subject = null, archiveSend = null, drainOnEntry = false, now = () => Date.now() }) {
   if (!stateDir) throw new Error('Memory state directory is required')
   const paths = resolveMemoryCardPaths(join(stateDir, 'data'))
   const configFile = join(stateDir, 'config.json')
@@ -1232,7 +1232,15 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
       }
       return { ok: true }
     }) },
-    action(action, payload = {}) { return serial(() => runManualAction(action, payload)) },
+    async action(action, payload = {}) {
+      const result = await serial(() => runManualAction(action, payload))
+      // Schedule after commit and outside the card queue. Failed deliveries
+      // remain in the durable outbox for the existing periodic retry.
+      if (drainOnEntry && action === 'add' && payload.entry && result?.ok) {
+        void api.drainArchives().catch(error => console.warn('Archive pending', error?.code ?? 'delivery failed'))
+      }
+      return result
+    },
     updateModuleSettings(section, changes) { return serial(async () => {
       if (!['closure', 'slang', 'history'].includes(section)) throw new Error('Unknown memory module settings')
       if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new Error('Invalid memory module settings')
