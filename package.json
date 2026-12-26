@@ -1,0 +1,40 @@
+{
+  "name": "dsh-memtle",
+  "version": "0.8.0-dev.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24.22.3"
+  },
+  "main": "./dsh-mempalace/src/standalone/index.mjs",
+  "exports": {
+    ".": "./dsh-mempalace/src/standalone/index.mjs",
+    "./standalone": "./dsh-mempalace/src/standalone/index.mjs",
+    "./diva": "./dsh-mempalace/src/standalone/diva.mjs",
+    "./bge": "./dsh-mempalace/src/standalone/bge.mjs",
+    "./ner": "./dsh-mempalace/src/standalone/ner.mjs",
+    "./incremental": "./dsh-mempalace/src/recall/incremental.mjs",
+    "./adaptive": "./dsh-mempalace/src/recall/adaptive.mjs",
+    "./work-context": "./dsh-actmem-recap/src/work-context.mjs",
+    "./history": "./dsh-actmem-recap/src/history.mjs",
+    "./memory": "./memory/src/index.mjs",
+    "./dsh-mempalace": "./dsh-mempalace/src/index.mjs",
+    "./dsh-actmem-recap": "./dsh-actmem-recap/src/index.mjs"
+  },
+  "scripts": {
+    "test": "node --test dsh-mempalace/tests/*.test.mjs tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.0.1",
+    "better-sqlite3": "^12.9.0",
+    "sqlite-vec": "^0.1.6",
+    "stream-chain": "4.4.1",
+    "stream-json": "3.8.0"
+  },
+  "allowScripts": {
+    "better-sqlite3": true,
+    "onnxruntime-node": false,
+    "protobufjs": false
+  }
+}

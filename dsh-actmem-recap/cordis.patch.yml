@@ -1,0 +1,42 @@
+# cordis.patch.yml — bundle overlay for dsh-actmem-recap.
+#
+# 每轮结束时写三样东西：
+#   1. 原始问答 → $DSH_HOME/actmem-recap/raw/YYYY-MM.jsonl（全文、不调模型、最先写）
+#   2. 宫殿条目 → 记忆插件归档账本 → MemPalace（六栏全文，房间=project，类型=topic）
+#   3. 记忆卡   → ActMem（`[房间 · 时间] #编号 摘要`，窗口 5 张）
+#
+# 写之前先分诊（src/decide.mjs）：这一轮值得单独成卡（new），还是交给下一张卡综合（skip）。
+# 寒暄、被打断、没有新信息的轮次判 skip：不写卡、不写条目，原话留在 raw，由下一张卡吸收。
+# 判定失败一律回退 new；aborted / interrupted 的轮次不花模型调用，直接 skip。
+#
+# 卡与宫殿条目同一次模型调用产出；条目先落账本、卡后写，卡上的 #编号按主键取回全文。
+#
+# 浏览器半边（src/client.js）把这一轮的卡贴在聊天窗口末尾、复制/赞踩工具条的上方；
+# 数据来自 cards.jsonl 与只读接口 GET /dsh-actmem-recap/api/cards。skip 的轮次写一条墓碑，界面静默。
+- insert:
+    - id: actmem-recap
+      name: dsh-actmem-recap
+      config:
+        enabled: true
+        auto: true
+        # 一次只看最近 3 轮：一张卡写最后一轮，前一轮只是上下文。
+        # historyMaxTurns: 3
+        # historyMaxBytes: 16000
+        # maxTokens: 16000  # 条目正文约 2800 token；magpie 重推理模型长卡 reasoning 约 9300 token，16000 才留得下正文（2026-12-21）
+        # decide:             # 分诊（skip/new）。不想要分诊时 enabled: false，就回到「每轮一张卡」
+        #   enabled: true
+        #   provider: ''      # 空 = 跟会话当前路由；填了就走指定模型
+        #   model: ''
+        #   maxTokens: 200
+        #   timeoutMs: 20000
+        #   contextTurns: 3
+        # card:                # ActMem 摘要卡
+        #   enabled: true
+        #   scope: local       # local = 本机所有会话可见，绝不进 B站；qq = 只对能反查出 QQ key 的会话可见
+        #   importance: 60
+        #   tags: [card]
+        #   gistMaxChars: 120
+        #   timeoutMs: 15000
+        # rooms:               # 房间表（$DSH_HOME/actmem-recap/rooms.json）
+        #   promptLimit: 40    # 提示里最多给几个房间
+        #   idleDays: 30       # 超过这么多天没活动的房间不进提示（记录保留）
