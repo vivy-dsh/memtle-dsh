@@ -17,8 +17,12 @@ export const name = 'dsh-local-memory'
 export const inject = ['webServer', 'connection']
 
 export function apply(ctx) {
+  return mountMemory(ctx)
+}
+
+export function mountMemory(ctx, storageKey, home = projectHome(process.env)) {
   const env = process.env
-  const home = projectHome(env)
+
   const stateDir = prepareStateDir(resolveComponentPath(env, 'DSH_MEMORY_STATE_DIR', join(home, 'memory'), { label: '记忆状态目录' }), '记忆状态目录')
   const dataDir = join(stateDir, 'data'), inboxDir = resolveComponentPath(env, 'DSH_MEMORY_INBOX_DIR', join(stateDir, 'inbox'), { label: '记忆收件目录' })
   const qqFeedFile = resolveComponentPath(env, 'DSH_QQ_PUBLIC_FEED', join(inboxDir, 'qq-public-feed.jsonl'), { label: 'QQ 公开消息流' })
@@ -30,7 +34,7 @@ export function apply(ctx) {
   const service = createMemoryService({ stateDir, biliMemory, qqFeedFile, alignmentFile,
     qqConfigFile: env.SURFCHANNEL_QQ_CONFIG || env.SURFCORE_QQ_CONFIG || env.SURFCHANNEL_QQ_ROOT || env.SURFCHANNEL_DIR
       ? null : join(home, 'surfchannel', 'qq', 'config.json'),
-    subject: () => resolveSubject({ env, webServer: ctx.webServer }),
+    subject: () => storageKey ?? resolveSubject({ env, webServer: ctx.webServer }),
     archiveSend: (path, body) => callComponent({ home, name: 'mempalace', path, body }) })
   service.sessions = createSessionMemoryStore({ stateDir, legacyFile: legacySessionFile })
   try { service.sessions.initialize() }

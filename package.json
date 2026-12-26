@@ -1,15 +1,15 @@
 {
   "name": "dsh-memtle",
-  "version": "0.8.0-dev.0",
+  "version": "0.8.0-dev.1",
   "private": true,
   "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=24.22.3"
   },
-  "main": "./dsh-mempalace/src/standalone/index.mjs",
+  "main": "./index.mjs",
   "exports": {
-    ".": "./dsh-mempalace/src/standalone/index.mjs",
+    ".": "./index.mjs",
     "./standalone": "./dsh-mempalace/src/standalone/index.mjs",
     "./diva": "./dsh-mempalace/src/standalone/diva.mjs",
     "./bge": "./dsh-mempalace/src/standalone/bge.mjs",
@@ -20,10 +20,13 @@
     "./history": "./dsh-actmem-recap/src/history.mjs",
     "./memory": "./memory/src/index.mjs",
     "./dsh-mempalace": "./dsh-mempalace/src/index.mjs",
-    "./dsh-actmem-recap": "./dsh-actmem-recap/src/index.mjs"
+    "./dsh-actmem-recap": "./dsh-actmem-recap/src/index.mjs",
+    "./client": "./client.js"
   },
   "scripts": {
-    "test": "node --test dsh-mempalace/tests/*.test.mjs tests/*.test.mjs"
+    "test": "node --test dsh-mempalace/tests/*.test.mjs tests/*.test.mjs",
+    "prepare": "node build-client.mjs",
+    "pretest": "node build-client.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.0.1",
@@ -36,5 +39,29 @@
     "better-sqlite3": true,
     "onnxruntime-node": false,
     "protobufjs": false
-  }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "files": [
+    "index.mjs",
+    "client.js",
+    "build-client.mjs",
+    "cordis.patch.yml",
+    "_shared",
+    "memory/src",
+    "memory/LICENSE",
+    "dsh-mempalace/src",
+    "dsh-mempalace/NOTICE.md",
+    "dsh-actmem-recap/src"
+  ]
 }

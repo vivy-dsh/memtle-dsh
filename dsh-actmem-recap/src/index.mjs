@@ -80,15 +80,19 @@ export const DEFAULTS = Object.freeze({
  * @param config - 见 {@link DEFAULTS}；未知键忽略。
  */
 export function apply(ctx, config = {}) {
+  return mountRecap(ctx, config, homeDirectory())
+}
+
+export function mountRecap(ctx, config = {}, home) {
   if (process.env.DIVA_SUBJECT_RUNTIME === '1') {
     ctx.inject(['orchestrator', 'llm', 'sessions', 'sessionPersistence', 'tokenMeter'], scope =>
       installSubjectWindow(scope, scope.get('orchestrator').avatars))
     if (process.env.DIVA_SUBJECT_JEV === '1')
       ctx.inject(['orchestrator', 'capabilityHub'], installSubjectJev)
   }
-  const options = normalizeConfig(config)
+  const options = normalizeConfig(config, home)
   if (!options.enabled) return
-  const home = homeDirectory()
+
   const card = options.card.enabled && home === undefined
     ? (ctx.logger?.warn?.('[actmem-recap] DSH_HOME is unset; card writes are off'), { ...options.card, enabled: false })
     : options.card
@@ -799,7 +803,7 @@ function createStore(stateDir) {
 }
 
 /** 收敛并校验配置。坏的配置直接抛，让插件加载失败响一声。 */
-function normalizeConfig(config) {
+function normalizeConfig(config, home) {
   const merged = {
     ...DEFAULTS,
     ...(config ?? {}),
@@ -809,7 +813,7 @@ function normalizeConfig(config) {
   }
   const stateDir = merged.stateDir.length > 0
     ? isAbsolute(merged.stateDir) ? merged.stateDir : resolve(merged.stateDir)
-    : join(requireHome(), 'actmem-recap')
+    : join(home ?? requireHome(), 'actmem-recap')
   for (const [key, low, high] of [['historyMaxTurns', 1, 20], ['historyMaxBytes', 1000, 200_000], ['maxTokens', 100, 16000]]) {
     const value = merged[key]
     if (!Number.isInteger(value) || value < low || value > high) {

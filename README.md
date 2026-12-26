@@ -2,7 +2,33 @@
 
 MEMTLE 是可独立运行的本地记忆引擎。输入带时间的原文，按问题或编号取回带版本的证据。应用负责身份授权和生成回答。这里维护引擎源码、测试和可选的 DSH / DIVA 组件。
 
-## 快速开始
+## 在纯 DSH 中安装
+
+一个本地 Web profile 只需注册一个包。先停止这个 profile，再进入 MEMTLE 源码目录执行下面两条命令。使用与平时启动 DSH 相同的 CLI 和主目录。
+
+```sh
+npm ci
+dsh plugin --profile web add "link:$(node -p 'process.cwd()')"
+```
+
+如果平时用 npx 启动 DSH，把上面的 dsh 换成 npx @deepseek-ai/dsh。也可直接将 link: 后的内容换成本仓库根目录绝对路径。安装后用 dsh web 启动。保留源码目录，更新后重跑 npm ci 并重启。npm ci 会生成统一的客户端入口，安装时请保留本包的 prepare 脚本。
+
+空白目录无需配置身份、Superagent、DIVA 或外部 API。记忆卡和记忆宫殿可手工写入和检索。自动生成回顾需要 DSH 内配置可用的模型。写入带原文的卡片后，后台任务负责归档，原文不会同步出现在搜索结果里。
+
+- 同一 DSH_HOME 下的 profile 共用本地存储。不同使用者应使用不同的私有主目录。归档协议所需的内部标识首次启动时自动保存在 memtle/storage-key。备份或迁移时保留整个主目录。
+- DIVA 继续使用分组件入口。不要在已有三个拆分插件的 profile 上叠加统一入口，也不要混用不同身份的旧库。原先显式绑定过的存储须保留原绑定。
+- 卸载时运行 dsh plugin --profile web remove dsh-memtle，记忆数据保留。
+
+### 验证安装
+
+在源码目录运行 npm test。另可使用已安装的 DSH CLI 测试空白 profile，无需配置模型。测试会在临时目录注册插件并启动两次本地 Web 宿主，检查卡片写入、后台归档和重启后的原文检索。
+
+```sh
+node tests/clean-dsh.mjs /path/to/@deepseek-ai/dsh/lib/bin.js .
+node tests/clean-dsh.mjs /path/to/@deepseek-ai/dsh/lib/bin.js . --custom-home
+```
+
+## 作为独立 Node 库使用
 
 使用 Node.js 24.22.3 和 npm 12。SQLite 需要原生扩展，缺少对应预编译包时需准备 node-gyp 编译环境。
 

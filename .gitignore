@@ -6,3 +6,4 @@ coverage/
 *.log
 *.tgz
 private-data/
+/client.js

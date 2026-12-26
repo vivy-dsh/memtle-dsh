@@ -53,7 +53,11 @@ const setupMarkerPath = fileURLToPath(new URL('../../../.artifacts/mempalace-set
  * @param {Record<string, unknown>} pluginConfig
  */
 export function apply(ctx, pluginConfig = {}) {
-  const home = process.env.DSH_HOME
+  return mountPalace(ctx, pluginConfig)
+}
+
+export function mountPalace(ctx, pluginConfig = {}, storageKey, home = process.env.DSH_HOME) {
+
   if (!home || !isAbsolute(home)) {
     throw new Error('dsh-mempalace requires an absolute DSH_HOME (set by the local profile launcher)')
   }
@@ -84,7 +88,7 @@ export function apply(ctx, pluginConfig = {}) {
     developerModeOff: () => false,
     logger: ctx.logger,
     setupMarkerPath,
-    subject: () => resolveSubject({ env: process.env, webServer: ctx.webServer }),
+    subject: () => storageKey ?? resolveSubject({ env: process.env, webServer: ctx.webServer }),
     resolveKey: async ref => {
       const credentials = ctx.get('credentials')
       if (credentials?.resolve) {
