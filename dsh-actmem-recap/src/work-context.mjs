@@ -132,9 +132,11 @@ export function apply(ctx) {
     }
     return next()
   })
-  ctx.on('agent/request-error', async ({ agent, turn, step, failure, signal }, next) => {
+  ctx.on('agent/request-finish', async ({ agent, turn, step, reason, signal }, next) => {
+    if (reason?.kind !== 'error' && reason?.kind !== 'aborted') return next()
+    const failure = reason.failure
     const key = [turn, step].join('/')
-    if (failure.code !== 'CONTEXT_WINDOW_EXCEEDED' || signal.aborted || retried.get(agent) === key)
+    if (failure?.code !== 'CONTEXT_WINDOW_EXCEEDED' || signal.aborted || retried.get(agent) === key)
       return next()
     retried.set(agent, key)
     try {
