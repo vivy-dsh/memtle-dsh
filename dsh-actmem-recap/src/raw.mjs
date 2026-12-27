@@ -130,7 +130,7 @@ function endsWithNewline(file) {
  * @param options.interrupted - 这一轮的回复是否被打断（写卡时不能当结论引用）。
  * @returns 写入的文件路径，或 ''（没有可写内容）。
  */
-export function appendRawExchange({ stateDir, atMs = Date.now(), sessionId, turn, user, assistant, interrupted = false }) {
+export function appendRawExchange({ stateDir, atMs = Date.now(), sessionId, turn, user, assistant, exchanges, interrupted = false }) {
   const his = String(user ?? '').slice(0, RAW_FIELD_MAX_CHARS)
   const mine = String(assistant ?? '').slice(0, RAW_FIELD_MAX_CHARS)
   if (his.trim().length === 0 && mine.trim().length === 0) return ''
@@ -144,6 +144,8 @@ export function appendRawExchange({ stateDir, atMs = Date.now(), sessionId, turn
     ...(Number.isInteger(turn) ? { turn } : {}),
     user: his,
     assistant: mine,
+    ...(exchanges?.length > 1 && user.length <= RAW_FIELD_MAX_CHARS && assistant.length <= RAW_FIELD_MAX_CHARS
+      ? { exchanges } : {}),
     ...(interrupted === true ? { interrupted: true } : {}),
   }
   appendFileSync(file, `${JSON.stringify(entry)}\n`, 'utf8')

@@ -234,6 +234,7 @@ export function mountRecap(ctx, config = {}, home) {
         turn,
         user: exchange.user,
         assistant: exchange.assistant,
+        exchanges: exchange.exchanges,
         interrupted: exchange.interrupted,
       })
       if (rawWritten.size > 500) rawWritten.delete(rawWritten.keys().next().value)
@@ -487,6 +488,28 @@ export function thisTurnExchange(session, turn) {
       if (event?.type === 'turn/start' && event.data?.turn === target) { start = index; break }
     }
     if (start >= 0) {
+      if (session.id === 'orchestrator-diva') {
+        const batch = events.slice(start, events.findIndex((e,i) => i >= start &&
+          e.type === 'turn/end' && e.data?.turn === target) + 1 || events.length)
+        if (batch.some(e => e.type === 'assistant/message' && e.data.message?.content?.some?.(b =>
+          b.type === 'tool-call' && b.name === 'perceive'))) {
+          const exchanges = []
+          let active, interrupted = false
+          for (const e of batch) {
+            if (e.type === 'user/message' && e.data.source?.kind === 'user') {
+              active = { user:textOf(e.data.content), assistant:'' }
+              exchanges.push(active)
+            } else if (e.type === 'user/message' && e.data.source?.kind !== 'runtime-context') active = undefined
+            if (e.type !== 'assistant/message' || !active) continue
+            const content = e.data.message.content
+            if (e.data.interrupted) interrupted = true
+            active.assistant = [active.assistant,textOf(content)].filter(Boolean).join('\n')
+            if (content.some(b => b.type === 'tool-call' && b.name === 'perceive')) active = undefined
+          }
+          return { user:exchanges.map(p => p.user).join('\n\n'), assistant:exchanges.map(p => p.assistant).join('\n\n'),
+            interrupted, exact:true, exchanges }
+        }
+      }
       const users = []
       let assistant = ''
       let interrupted = false
@@ -550,11 +573,20 @@ export function visibleCells(session, afterTurn, throughTurn) {
   const calls = []
   const restrictedCalls = new Set()
   for (const event of log) {
+    if (session.id === 'orchestrator-diva' && event?.type === 'assistant/message') {
+      for (const block of event.data?.message?.content ?? []) {
+        if (block.type === 'tool-call' && PRIVATE_TOOLS.has(block.name)) restrictedCalls.add(block.id)
+      }
+    }
     // 嵌套工具的外层结果也可能带回正文。一起隔离根调用的参数与输出。
     if (event?.type === 'tool/ptc-dispatch' && event.data?.meta?.wikiTool && event.data.rootCallId) {
       restrictedCalls.add(event.data.rootCallId)
     }
     if (event?.type !== 'tool/call') continue
+    if (session.id === 'orchestrator-diva' && PRIVATE_TOOLS.has(event.data?.name)) {
+      restrictedCalls.add(event.data.callId)
+      continue
+    }
     if (WIKI_TOOLS.has(event.data?.name) && event.data.callId) restrictedCalls.add(event.data.callId)
     calls.push(event)
     if (calls.length > 32) calls.shift()
@@ -653,6 +685,7 @@ function toolResultText(event) {
 }
 
 const WIKI_TOOLS = new Set(['wiki_search', 'wiki_read', 'wiki_create', 'wiki_update', 'memory_discover'])
+const PRIVATE_TOOLS = new Set(['perceive','rest','attention_set','heartflow_schedule','deputy_consult','group_speak'])
 
 /** 追加一个单元。 */
 function collectCell(cells, event, hideArguments = false) {
