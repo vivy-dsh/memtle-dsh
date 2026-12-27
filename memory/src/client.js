@@ -899,7 +899,7 @@ window.__ModuleLoader__.load({
     function Icon({ size = 20 }) { return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, 'aria-hidden': true }, h('path', { d: 'M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h5' })) }
     return { inject: ['slots'], apply(ctx) {
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'memory', inject: () => ({}) }, MemoryPanel))
-      ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'memory', order: 12, label: () => '记忆卡片' }, Icon))
+      ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'memory', order: 12, label: () => 'memtle记忆管理' }, Icon))
     } }
   },
 })
