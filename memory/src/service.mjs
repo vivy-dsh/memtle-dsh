@@ -5,21 +5,6 @@ import { dirname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { Worker } from 'node:worker_threads'
 import { setImmediate as yieldToLoop } from 'node:timers/promises'
-import { createQqSync } from './qq-sync.mjs'
-import { withBridgeMaintenance } from './bridge-maintenance.mjs'
-import { scanText } from './privacy.mjs'
-import {
-  assessConversationClosure, classifyMessage, closeGate, closurePromptBlock, closureStatus,
-  closureSuppressesWake, makeClosureRecord, normalizeClosureConfig, normalizeClosureRecord, reopenClosure,
-} from './conversation-closure.mjs'
-import {
-  buildExtractionPrompt, buildResearchPrompt, buildSlangContext, capSlangEntries, loadSlang,
-  parseExtractionJson, parseResearchJson, saveSlang, SLANG_MAX_ENTRIES,
-  SLANG_STATUS, upsertSlangEntry,
-} from './slang-learner.mjs'
-import { buildHistoryCatchupLine, historyWatermark, normalizeHistoryConfig, selectMissedHistory, summarizeHistoryCatchup } from './history-catchup.mjs'
-import { buildContextSnapshot } from './context-snapshot.mjs'
-import { dedupeSessionMappings } from './session-map.mjs'
 import { ACTMEM_SCHEMA_VERSION, ActMemError, anchorCard, bumpRevision, inspectActMem, readRelations } from './actmem.mjs'
 import { createArchiveOutbox, normalizeArchiveOutConfig } from './archive-out.mjs'
 import { createPendingPinStore, PendingPinError, PIN_QUOTA } from './pending-pins.mjs'
@@ -28,7 +13,7 @@ import { resolveSubject } from '../../_shared/subject.mjs'
 import {
   addManualMemory, archiveDecayedToFull, archiveRetiredToFull, buildCardEntryRecord, clearFirstMeeting, compactMemoryCard, createEmptyCard,
   designateFirstMeeting, ensureFullArchiveStatsAsync, fullMemoryCardStatus, ingestBiliEntries, ingestInboxLines, loadMemoryCard, maintainMemoryCard, memoryCardStatus, mergeMemories,
-  filterMemoryRecords, isQqConversationKey, markOwnerNotified, needsDailyDecay, normalizeCard, normalizeMemoryCardConfig, readArchiveRecordPage, recallFullMemoryAsync, redactForMemory, refreshInitialState, renderMemoryCard, resolveMemoryCardPaths, saveFullMemoryCard, saveMemoryCardOutputs, sessionAnchor, shouldNotifyOwner,
+  filterMemoryRecords, isQqConversationKey, needsDailyDecay, normalizeCard, normalizeMemoryCardConfig, readArchiveRecordPage, recallFullMemoryAsync, redactForMemory, refreshInitialState, renderMemoryCard, resolveMemoryCardPaths, saveFullMemoryCard, saveMemoryCardOutputs, sessionAnchor,
 } from './card-engine.mjs'
 
 function atomicJson(file, value) {
@@ -47,23 +32,8 @@ export function pinnedInUse(records) {
   return (Array.isArray(records) ? records : []).filter(record => record && record.pinned === true && !record.retiredAt)
 }
 
-const SLANG_DEFAULT_CONFIG = Object.freeze({ enabled: true, maxEntries: SLANG_MAX_ENTRIES, injectMax: 8 })
-
-function normalizeSlangConfig(raw = {}) {
-  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
-  const integer = (value, fallback, min, max) => {
-    const n = Number(value)
-    return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback
-  }
-  return {
-    enabled: typeof source.enabled === 'boolean' ? source.enabled : SLANG_DEFAULT_CONFIG.enabled,
-    maxEntries: integer(source.maxEntries, SLANG_DEFAULT_CONFIG.maxEntries, 1, SLANG_MAX_ENTRIES),
-    injectMax: integer(source.injectMax, SLANG_DEFAULT_CONFIG.injectMax, 1, 30),
-  }
-}
-
 /** Owns all writes to the memory card and event journal. */
-export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = null, alignmentFile = null, qqConfigFile = null, notifyOwner = null, subject = null, archiveSend = null, drainOnEntry = false, now = () => Date.now() }) {
+export function createMemoryService({ stateDir, qqConfigFile = null, subject = null, archiveSend = null, drainOnEntry = false, now = () => Date.now() }) {
   if (!stateDir) throw new Error('Memory state directory is required')
   const paths = resolveMemoryCardPaths(join(stateDir, 'data'))
   const configFile = join(stateDir, 'config.json')
@@ -72,26 +42,17 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
   const legacyMarker = join(paths.dir, 'legacy-imported.json')
   const legacyInflight = join(paths.dir, 'legacy-import-inflight.json')
   const journalInflight = join(paths.dir, 'events-inflight.json')
-  const biliRefreshFile = join(paths.dir, 'bili-refresh-pending.json')
-  const biliRefreshIntent = join(paths.dir, 'bili-refresh-intent.json')
   const manualActionFile = join(paths.dir, 'manual-action-pending.json')
   const settingsPending = join(paths.dir, 'settings-pending.json')
   const restorePending = join(paths.dir, 'restore-pending.json')
   const pendingPins = createPendingPinStore({ stateDir: paths.dir, now })
   const backupDir = join(stateDir, 'backups')
-  const closureFile = join(paths.dir, 'closures.json')
-  const slangFile = join(paths.dir, 'slang.json')
-  const historyStateFile = join(paths.dir, 'history-watermarks.json')
-  const qqSync = createQqSync({ stateDir, feedFile: qqFeedFile, alignmentFile, qqConfigFile })
   let chain = Promise.resolve()
   let featureChain = Promise.resolve()
   let subjectCache = null
   let actmemMigrationBackedUp = false
   let outputsReady = false
   let journalCache = null
-  let lastBiliAutoAttempt = 0
-  let lastQqAutoAttempt = 0
-  let stagedBiliRefresh = null
   let closing = false
   let disposePromise = null
   const shutdown = new AbortController()
@@ -139,38 +100,6 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
       now,
     })
     : null
-  const closureConfig = () => normalizeClosureConfig(readConfigFile().closure ?? {})
-  const historyConfig = () => normalizeHistoryConfig(readConfigFile().history ?? {})
-  const slangConfig = () => normalizeSlangConfig(readConfigFile().slang ?? {})
-  function loadClosures() {
-    if (!existsSync(closureFile)) return { version: 1, records: {} }
-    let data
-    try { data = JSON.parse(readFileSync(closureFile, 'utf8')) } catch { throw new Error('对话收尾记录损坏，原文件已保留') }
-    if (!data || data.version !== 1 || !data.records || typeof data.records !== 'object' || Array.isArray(data.records)) throw new Error('对话收尾记录格式无效，原文件已保留')
-    const cfg = closureConfig(), records = {}
-    for (const [key, value] of Object.entries(data.records)) {
-      const record = normalizeClosureRecord(value, cfg)
-      if (record) records[key] = record
-    }
-    return { version: 1, records }
-  }
-  function saveClosures(data) {
-    mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
-    atomicJson(closureFile, data)
-  }
-  function loadHistoryState() {
-    if (!existsSync(historyStateFile)) return { version: 1, keys: {} }
-    let data
-    try { data = JSON.parse(readFileSync(historyStateFile, 'utf8')) } catch { throw new Error('补历史水位记录损坏，原文件已保留') }
-    if (!data || data.version !== 1 || !data.keys || typeof data.keys !== 'object' || Array.isArray(data.keys)) throw new Error('补历史水位记录格式无效，原文件已保留')
-    return data
-  }
-  function readSlangState() {
-    return loadSlang(slangFile).filter(entry => entry.content)
-  }
-  function writeSlangState(entries) {
-    return saveSlang(slangFile, entries, { max: slangConfig().maxEntries })
-  }
   const config = () => {
     if (!existsSync(configFile)) return normalizeMemoryCardConfig({ notifyOwner: false })
     return normalizeMemoryCardConfig(JSON.parse(readFileSync(configFile, 'utf8')).memoryCard ?? {})
@@ -178,15 +107,6 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
   // cardInjection 段：记忆卡 runtime context 投递的开关与范围（默认关），见 card-prompt.mjs。
   const injectionConfig = () => {
     try { return readConfigFile().cardInjection ?? {} } catch { return {} }
-  }
-  const syncConfig = () => {
-    const saved = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')).biliSync ?? {} : {}
-    const interval = Number(saved.intervalMs)
-    return { enabled: saved.enabled === true, intervalMs: Number.isFinite(interval) ? Math.max(60000, Math.min(86400000, interval)) : 600000 }
-  }
-  const ownerAlertConfig = () => {
-    const saved = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')).ownerAlert : null
-    return { enabled: saved?.enabled === true }
   }
   const card = () => {
     const value = loadMemoryCard(paths)
@@ -224,7 +144,7 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
     if (!isSubjectId(value)) {
       const error = new Error(`主体 ID 无效：${JSON.stringify(value)}`)
       error.code = 'SUBJECT_UNAVAILABLE'
-      error.hint = '确认 dsh-superagent 已启动并完成主体初始化，然后重试'
+      error.hint = '确认 dsh-diva-core 已启动并完成主体初始化，然后重试'
       throw error
     }
     subjectCache = value
@@ -241,29 +161,9 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
     anchorCard(current, { subjectId })
     return { subjectId, card: current, inspection }
   }
-  function biliEntriesForImport() {
-    const file = join(paths.dir, 'bili-memory.json')
-    if (biliMemory?.paths?.publication && existsSync(biliMemory.paths.publication)) {
-      const result = biliMemory.ensureRoleFreeOutputs()
-      if (!result?.ok) throw new Error(result?.error || 'Bilibili publication recovery failed')
-    }
-    if (!existsSync(file)) return []
-    const entries = JSON.parse(readFileSync(file, 'utf8')).entries
-    if (!Array.isArray(entries)) throw new Error('Bilibili memory is invalid')
-    if (typeof biliMemory?.purposeEntries === 'function') {
-      if (!biliMemory.roleFreeStatus()?.ready) {
-        const result = biliMemory.ensureRoleFreeOutputs?.()
-        if (!biliMemory.roleFreeStatus()?.ready) throw new Error(`Bilibili memory conversion is incomplete${result?.error ? `: ${result.error}` : ''}`)
-      }
-      return biliMemory.purposeEntries()
-    }
-    return entries
-  }
-  // 渲染读的是哪一份：有 biliMemory 时从活卡渲染，否则读注入文件。
+  // 渲染读的是活卡或注入文件。
   function platformCardSource(platform) {
-    return typeof biliMemory?.neutralizeEntries === 'function'
-      ? paths.json
-      : (platform === 'bili' ? paths.promptBili : paths.promptQq)
+    return platform === 'bili' ? paths.promptBili : paths.promptQq
   }
   function platformCardFingerprint(platform, conversationKey = '') {
     const files = platform === 'qq'
@@ -283,27 +183,16 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
     // `cardInjection.genericFallback === false` 可显式关掉这个回退。
     if (platform === 'qq' && !isQqConversationKey(conversationKey)
       && injectionConfig().genericFallback === false) return ''
-    if (typeof biliMemory?.neutralizeEntries !== 'function') {
-      if (platform === 'qq' || platform === 'all') {
-        const current = card(), cfg = config()
-        return renderMemoryCard(current, {
-          config: cfg, platform, conversationKey, compact,
-          runtimeSharing: platform === 'qq' ? qqRuntimeSharing() : {},
-          maxChars: platform === 'bili' ? cfg.injectMaxChars.bili : cfg.injectMaxChars.qq,
-        }).trim()
-      }
-      const file = platformCardSource(platform)
-      return existsSync(file) ? readFileSync(file, 'utf8').trim() : ''
+    if (platform === 'qq' || platform === 'all') {
+      const current = card(), cfg = config()
+      return renderMemoryCard(current, {
+        config: cfg, platform, conversationKey, compact,
+        runtimeSharing: platform === 'qq' ? qqRuntimeSharing() : {},
+        maxChars: platform === 'bili' ? cfg.injectMaxChars.bili : cfg.injectMaxChars.qq,
+      }).trim()
     }
-    const current = card(), cfg = config()
-    const sanitized = biliMemory.neutralizeEntries(current.records.filter(record => record.scope === 'bili' || record.platform === 'bili'))
-    let index = 0
-    const view = { ...current, records: current.records.map(record => record.scope === 'bili' || record.platform === 'bili' ? sanitized[index++] : record) }
-    return renderMemoryCard(view, {
-      config: cfg, platform, conversationKey, compact,
-      runtimeSharing: platform === 'qq' ? qqRuntimeSharing() : {},
-      maxChars: cfg.injectMaxChars[platform === 'bili' ? 'bili' : 'qq'],
-    }).trim()
+    const file = platformCardSource(platform)
+    return existsSync(file) ? readFileSync(file, 'utf8').trim() : ''
   }
   function journalSnapshot() {
     try { const st = statSync(eventsFile); return { fingerprint: `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`, identity: `${st.dev}:${st.ino}`, size: st.size } }
@@ -465,7 +354,7 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
         hash.update(`${Buffer.byteLength(line)}:`).update(line)
         lineCount++
       }
-      const bili = biliEntriesForImport()
+      const bili = []
       hash.update('\0bili:').update(JSON.stringify(bili))
       const digest = hash.digest('hex'), checkpoint = card().meta.legacyImport
       const maxBatches = Math.ceil(Math.max(lineCount, bili.length) / 250)
@@ -508,69 +397,6 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
     } finally {
       for (const file of snapshots) await fs.promises.rm(file, { force: true })
     }
-  }
-  async function resumeBiliRefresh(subjectId = null) {
-    if (!existsSync(biliRefreshFile)) return
-    const actmemSubject = subjectId ?? await ensureSubject()
-    const pending = JSON.parse(readFileSync(biliRefreshFile, 'utf8'))
-    if (!pending || pending.version !== 1 || typeof pending.id !== 'string' || !Array.isArray(pending.entries) || typeof pending.config !== 'string' || pending.digest !== createHash('sha256').update(JSON.stringify(pending.entries)).digest('hex')) throw new Error('Bilibili refresh recovery data is invalid')
-    const cfg = config()
-    if (JSON.stringify(cfg) !== pending.config) throw new Error('Bilibili refresh configuration changed during recovery')
-    const maxBatches = Math.ceil(pending.entries.length / 250), checkpoint = card().meta.biliRefresh
-    const completed = checkpoint?.id === pending.id ? checkpoint.batches : 0
-    if (!Number.isSafeInteger(completed) || completed < 0 || completed > maxBatches) throw new Error('Bilibili refresh checkpoint is invalid')
-    let inflight = pending.inflight ?? null
-    if (inflight && (!Number.isSafeInteger(inflight.batch) || inflight.batch < 1 || inflight.batch > maxBatches || !Number.isSafeInteger(inflight.now) || !inflight.archive || !Number.isSafeInteger(inflight.archive.size) || inflight.archive.size < 0 || !('identity' in inflight.archive))) throw new Error('Bilibili refresh recovery marker is invalid')
-    if (inflight && inflight.batch <= completed) { pending.inflight = null; atomicJson(biliRefreshFile, pending); inflight = null }
-    if (inflight && inflight.batch !== completed + 1) throw new Error('Bilibili refresh recovery marker does not match the card')
-    for (let index = completed; index < maxBatches; index++) {
-      const entries = pending.entries.slice(index * 250, (index + 1) * 250)
-      let existingArchiveIds = null
-      if (inflight) {
-        existingArchiveIds = await recoverArchive(inflight, [], entries, cfg)
-      } else {
-        inflight = { batch: index + 1, now: Date.now(), archive: archiveSnapshot() }
-        pending.inflight = inflight
-        atomicJson(biliRefreshFile, pending)
-      }
-      maintainMemoryCard({ paths, config: cfg, fullPaths: paths, biliEntries: entries, now: inflight.now, existingArchiveIds, biliRefreshCheckpoint: { id: pending.id, batches: index + 1 }, actmem: { subjectId: actmemSubject } })
-      pending.inflight = null
-      atomicJson(biliRefreshFile, pending)
-      inflight = null
-      await yieldToLoop()
-    }
-    await fs.promises.rm(biliRefreshFile)
-  }
-  function biliIndexDigest() {
-    try { return createHash('sha256').update(readFileSync(join(paths.dir, 'bili-memory.json'))).digest('hex') }
-    catch (error) { if (error.code === 'ENOENT') return null; throw error }
-  }
-  function stageBiliImport(id, cfg) {
-    const entries = biliEntriesForImport()
-    atomicJson(biliRefreshFile, { version: 1, id, entries, digest: createHash('sha256').update(JSON.stringify(entries)).digest('hex'), config: cfg, inflight: null })
-  }
-  async function resumeBiliIntent(subjectId = null) {
-    if (!existsSync(biliRefreshIntent)) return
-    const actmemSubject = subjectId ?? await ensureSubject()
-    const intent = JSON.parse(readFileSync(biliRefreshIntent, 'utf8'))
-    if (!intent || intent.version !== 1 || typeof intent.id !== 'string' || typeof intent.config !== 'string' || !(intent.baseline === null || /^[a-f0-9]{64}$/.test(intent.baseline))) throw new Error('Bilibili refresh intent is invalid')
-    if (JSON.stringify(config()) !== intent.config) throw new Error('Bilibili refresh configuration changed during recovery')
-    if (existsSync(biliRefreshFile)) {
-      const pending = JSON.parse(readFileSync(biliRefreshFile, 'utf8'))
-      if (pending.id !== intent.id) throw new Error('Bilibili refresh intent does not match pending import')
-      await resumeBiliRefresh(actmemSubject)
-    } else if (card().meta.biliRefresh?.id !== intent.id) {
-      if (biliMemory?.paths?.publication && existsSync(biliMemory.paths.publication)) {
-        const result = biliMemory.ensureRoleFreeOutputs()
-        if (!result?.ok) throw new Error(result?.error || 'Bilibili publication recovery failed')
-      }
-      if (biliIndexDigest() !== intent.baseline) {
-        if (!biliMemory) throw new Error('Bilibili memory source is unavailable during recovery')
-        stageBiliImport(intent.id, intent.config)
-        await resumeBiliRefresh(actmemSubject)
-      }
-    }
-    await fs.promises.rm(biliRefreshIntent)
   }
   function applyManualAction(current, action, payload, cfg, now, evicted = null, retired = null) {
     let outcome = { ok: true }
@@ -814,17 +640,11 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
     if (config().enabled === false) return
     let actmemPromise = null
     const prepare = () => actmemPromise ??= prepareActMem()
-    if (!existsSync(biliRefreshIntent) && !existsSync(biliRefreshFile) && biliMemory?.paths?.publication && existsSync(biliMemory.paths.publication)) {
-      await validatedJournal()
-      atomicJson(biliRefreshIntent, { version: 1, id: randomUUID(), baseline: null, config: JSON.stringify(config()) })
-    }
-    if (existsSync(biliRefreshIntent)) { await validatedJournal(); const { subjectId } = await prepare(); await resumeBiliIntent(subjectId) }
     if (!existsSync(legacyMarker) && config().enabled !== false) {
       await validatedJournal() // Validate before legacy import changes the card or creates the marker.
       const { subjectId } = await prepare()
       await importLegacy(subjectId)
     }
-    if (existsSync(biliRefreshFile)) { await validatedJournal(); const { subjectId } = await prepare(); await resumeBiliRefresh(subjectId) }
     const journal = await validatedJournal(), { cursor, total } = journal
     let inflight = existsSync(journalInflight) ? JSON.parse(readFileSync(journalInflight, 'utf8')) : null
     if (inflight && (!Number.isSafeInteger(inflight.start) || !Number.isSafeInteger(inflight.end) || inflight.start < 0 || inflight.end <= inflight.start || inflight.end - inflight.start > 250 || inflight.end > total || typeof inflight.digest !== 'string' || !Number.isSafeInteger(inflight.now) || typeof inflight.config !== 'string' || !inflight.archive || !Number.isSafeInteger(inflight.archive.size) || inflight.archive.size < 0 || !('identity' in inflight.archive))) throw new Error('Memory event recovery marker is invalid')
@@ -907,55 +727,6 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
       return { ok: true, text: buffer.subarray(0, bytes).toString('utf8'), truncated: size > bytes }
     } finally { closeSync(fd) }
   }
-  async function refreshBiliCore() {
-    if (!biliMemory) throw new Error('Bilibili memory source is unavailable')
-    await processPending()
-    const intent = { version: 1, id: randomUUID(), baseline: biliIndexDigest(), config: JSON.stringify(config()) }
-    atomicJson(biliRefreshIntent, intent)
-    const result = await biliMemory.refresh({ force: true })
-    if (result?.ok === false) throw new Error(result.error || 'Bilibili memory refresh failed')
-    stageBiliImport(intent.id, intent.config)
-    await resumeBiliRefresh()
-    await fs.promises.rm(biliRefreshIntent)
-    return result
-  }
-  function requestStagedBiliRefresh({ automatic = false, now = Date.now() } = {}) {
-    if (stagedBiliRefresh) return automatic
-      ? serial(() => ({ ok: true, skipped: true }), { prepareArchive: false })
-      : stagedBiliRefresh
-    const preparation = serial(async () => {
-      if (automatic) {
-        const sync = syncConfig()
-        if (!sync.enabled || config().enabled === false || !biliMemory) return { skipped: true }
-        if (lastBiliAutoAttempt && now - lastBiliAutoAttempt < sync.intervalMs) return { skipped: true }
-        lastBiliAutoAttempt = now
-        await prepareLegacyArchive()
-        await ensureFullArchiveStatsAsync(paths)
-      }
-      await processPending()
-      return { skipped: false }
-    }, { prepareArchive: !automatic })
-    const operation = preparation.then(async ready => {
-      if (ready.skipped) return { ok: true, skipped: true }
-      shutdown.signal.throwIfAborted()
-      const result = await biliMemory.refresh({ force: true, signal: shutdown.signal, commit: publish => serial(async () => {
-        await processPending()
-        if (automatic && (!syncConfig().enabled || config().enabled === false)) return { ok: true, skipped: true }
-        const intent = { version: 1, id: randomUUID(), baseline: biliIndexDigest(), config: JSON.stringify(config()) }
-        atomicJson(biliRefreshIntent, intent)
-        await publish()
-        stageBiliImport(intent.id, intent.config)
-        await resumeBiliRefresh()
-        await fs.promises.rm(biliRefreshIntent)
-        return { ok: true }
-      }) })
-      if (result?.ok === false) throw new Error(result.error || 'Bilibili memory refresh failed')
-      return result
-    })
-    stagedBiliRefresh = operation
-    operation.finally(() => { if (stagedBiliRefresh === operation) stagedBiliRefresh = null }).catch(() => {})
-    return operation
-  }
   /**
    * 手动动作的唯一实现。抽出来是为了让 `decidePin` 能在**同一条 serial 队列内**
    * 直接复用：`action()` 自己也走 `serial()`，队列内再调它会等自己 → 死锁。
@@ -980,8 +751,7 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
       if (!disposePromise) {
         closing = true
         shutdown.abort(new Error('记忆插件已关闭'))
-        const sessionsDrained = api.sessions?.dispose?.()
-        disposePromise = (async () => { await Promise.all([stagedBiliRefresh?.catch(() => {}), chain, featureChain, sessionsDrained]) })()
+        disposePromise = (async () => { await Promise.all([chain, featureChain]) })()
       }
       return disposePromise
     },
@@ -1046,7 +816,7 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
       const recent = [...current.records]
         .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
         .slice(0, 5)
-      return { ok: true, records, recent, firstMet, status, config: cfg, sync: syncConfig(), ownerAlert: ownerAlertConfig(), biliSource: biliMemory?.roleFreeStatus?.() ?? null, archiveOut: api.archiveOutStatus() }
+      return { ok: true, records, recent, firstMet, status, config: cfg, archiveOut: api.archiveOutStatus() }
     }) },
     maintenance(now = Date.now()) { return serial(async () => {
       if (existsSync(settingsPending) || existsSync(restorePending)) await processPending()
@@ -1072,70 +842,6 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
       await fs.promises.rm(settingsPending)
       return { ok: true, config: next }
     }) },
-    updateSyncSettings(changes) { return serial(async () => {
-      if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new Error('Invalid Bilibili sync settings')
-      if (existsSync(settingsPending) || existsSync(restorePending)) await processPending()
-      const old = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : {}
-      const current = syncConfig()
-      const enabled = typeof changes.enabled === 'boolean' ? changes.enabled : current.enabled
-      const number = Number(changes.intervalMs)
-      const intervalMs = changes.intervalMs !== undefined && Number.isFinite(number) ? Math.max(60000, Math.min(86400000, Math.round(number))) : current.intervalMs
-      mkdirSync(stateDir, { recursive: true, mode: 0o700 })
-      atomicJson(configFile, { ...old, biliSync: { enabled, intervalMs } })
-      if (!enabled) lastBiliAutoAttempt = 0
-      return { ok: true, sync: { enabled, intervalMs } }
-    }) },
-    updateOwnerAlert(changes) { return serial(async () => {
-      if (!changes || typeof changes.enabled !== 'boolean') throw new Error('告警设置无效')
-      if (existsSync(settingsPending) || existsSync(restorePending)) await processPending()
-      const old = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : {}
-      mkdirSync(stateDir, { recursive: true, mode: 0o700 })
-      atomicJson(configFile, { ...old, ownerAlert: { enabled: changes.enabled } })
-      return { ok: true, ownerAlert: { enabled: changes.enabled } }
-    }) },
-    notifyOwnerIfNeeded(now = Date.now()) { return serial(async () => {
-      if (!ownerAlertConfig().enabled || config().enabled === false) return { ok: true, skipped: 'disabled' }
-      await processPending()
-      const current = card(), status = memoryCardStatus(current, config(), now)
-      const level = Math.max(Number(status.level) || 0, Number(current.alerts?.level) || 0)
-      if (!level) return { ok: true, skipped: 'no-alert' }
-      if (!shouldNotifyOwner(current, level, now)) return { ok: true, skipped: 'cooldown' }
-      if (typeof notifyOwner !== 'function') return { ok: false, error: 'QQ 桥接通知不可用' }
-      const result = await notifyOwner({ level, chars: status.chars, maxChars: status.maxChars, percent: status.percent })
-      if (!result?.ok) return { ok: false, error: result?.error || 'QQ 桥接通知失败' }
-      markOwnerNotified(current, level, now)
-      current.alerts.notifiedAt = new Date(now).toISOString()
-      atomicJson(paths.json, current)
-      return { ok: true, notified: true, level }
-    }) },
-    context(platform, conversationKey = '') { return serial(async () => {
-      if (!['qq', 'bili'].includes(platform)) throw new Error('Unknown memory context platform')
-      if (platform === 'qq' && !isQqConversationKey(conversationKey)) return ''
-      await prepareContext()
-      const cardText = platformCardText(platform, conversationKey)
-      return [cardText, platform === 'bili' ? qqSync.text() : ''].filter(Boolean).join('\n\n')
-    }, { prepareArchive: false }) },
-    previews() { return serial(async () => {
-      await prepareContext()
-      return { ok: true, qq: platformCardText('all'), bili: [platformCardText('bili'), qqSync.text()].filter(Boolean).join('\n\n') }
-    }, { prepareArchive: false }) },
-    biliBriefPreview() { return serial(() => {
-      const enabled = config().enabled !== false && config().includeBiliInQq !== false
-      const text = biliMemory?.briefBlock?.() || ''
-      const scan = scanText(text)
-      const blocked = scan.hits.some(hit => hit.severe)
-      return { ok: true, enabled, blocked, labels: [...new Set(scan.hits.filter(hit => hit.severe).map(hit => hit.label))], text: enabled && !blocked ? text.slice(0, 20000) : '', status: biliMemory?.status?.() ?? null }
-    }, { prepareArchive: false }) },
-    updateQqSync(changes) { return serial(async () => { if (existsSync(settingsPending) || existsSync(restorePending)) await prepareContext(); return { ok: true, config: qqSync.update(changes) } }, { prepareArchive: false }) },
-    purgeQqSync() { return serial(() => qqSync.purge(), { prepareArchive: false }) },
-    syncQqFeed() { return serial(() => qqSync.sync(), { prepareArchive: false }) },
-    autoSyncQqFeed(now = Date.now()) { return serial(() => {
-      const cfg = qqSync.config()
-      if (!cfg.enabled || !cfg.autoSync || (lastQqAutoAttempt && now - lastQqAutoAttempt < cfg.intervalMs)) return { ok: true, skipped: true }
-      lastQqAutoAttempt = now
-      return qqSync.sync()
-    }, { prepareArchive: false }) },
-    qqSyncStatus() { return qqSync.status() },
     archiveStatus() { return serial(() => {
       let valid = false
       try {
@@ -1163,33 +869,6 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
       return readPreview(paths.fullMarkdown)
     }) },
     cardPreview() { return serial(async () => { await processPending(); return readPreview(paths.markdown) }) },
-    refreshBili() { return biliMemory?.supportsStagedRefresh ? requestStagedBiliRefresh() : serial(() => refreshBiliCore()) },
-    autoRefreshBili(now = Date.now()) { if (biliMemory?.supportsStagedRefresh) return requestStagedBiliRefresh({ automatic: true, now }); return serial(async () => {
-      const sync = syncConfig()
-      if (!sync.enabled || config().enabled === false || !biliMemory) return { ok: true, skipped: true }
-      if (lastBiliAutoAttempt && now - lastBiliAutoAttempt < sync.intervalMs) return { ok: true, skipped: true }
-      lastBiliAutoAttempt = now
-      await prepareLegacyArchive()
-      await ensureFullArchiveStatsAsync(paths)
-      return refreshBiliCore()
-    }, { prepareArchive: false }) },
-    biliStatus() { return serial(() => {
-      if (!biliMemory) throw new Error('Bilibili memory source is unavailable')
-      return biliMemory.status()
-    }, { prepareArchive: false }) },
-    recordBiliShare(id, slot) { return serial(() => {
-      if (!biliMemory) throw new Error('Bilibili memory source is unavailable')
-      biliMemory.recordShare(id, slot)
-      return { ok: true }
-    }, { prepareArchive: false }) },
-    biliShareHistoryBackups() { return serial(() => {
-      if (!biliMemory) throw new Error('Bilibili memory source is unavailable')
-      return { ok: true, backups: biliMemory.historyBackups() }
-    }, { prepareArchive: false }) },
-    restoreBiliShareHistory(name) { return serial(() => {
-      if (!biliMemory) throw new Error('Bilibili memory source is unavailable')
-      return withBridgeMaintenance(qqFeedFile, () => biliMemory.restoreHistory(name))
-    }, { prepareArchive: false }) },
     backups() { return serial(() => existsSync(backupDir) ? readdirSync(backupDir).filter(name => /^memory-card-[a-zA-Z0-9._-]+\.json$/.test(name)).sort().reverse() : [], { prepareArchive: false }) },
     restore(name) { return serial(async () => {
       if (!/^memory-card-[a-zA-Z0-9._-]+\.json$/.test(String(name))) throw new Error('Invalid backup name')
@@ -1241,138 +920,6 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
       }
       return result
     },
-    updateModuleSettings(section, changes) { return serial(async () => {
-      if (!['closure', 'slang', 'history'].includes(section)) throw new Error('Unknown memory module settings')
-      if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new Error('Invalid memory module settings')
-      const current = readConfigFile()
-      const next = section === 'closure'
-        ? normalizeClosureConfig({ ...normalizeClosureConfig(current.closure ?? {}), ...changes })
-        : section === 'history'
-          ? normalizeHistoryConfig({ ...normalizeHistoryConfig(current.history ?? {}), ...changes })
-          : normalizeSlangConfig({ ...normalizeSlangConfig(current.slang ?? {}), ...changes })
-      mkdirSync(stateDir, { recursive: true, mode: 0o700 })
-      atomicJson(configFile, { ...current, [section]: next })
-      return { ok: true, section, config: next }
-    }, { prepareArchive: false }) },
-    dedupeSessions(mappings) { return dedupeSessionMappings(mappings) },
-    moduleStatus() { return featureSerial(() => ({ ok: true, closure: closureConfig(), slang: slangConfig(), history: historyConfig() })) },
-    assessClosure(input = {}) {
-      return assessConversationClosure({ ...input, config: input.config ?? closureConfig() })
-    },
-    closureGate(assessment, config = null) {
-      return closeGate(assessment, config ?? closureConfig())
-    },
-    saveClosure({ key, kind, assessment, body = {}, now = Date.now() } = {}) { return featureSerial(() => {
-      const cfg = closureConfig()
-      if (!cfg.enabled) { const error = new Error('对话收尾判断已关闭'); error.code = 'CLOSURE_DISABLED'; throw error }
-      if (typeof key !== 'string' || !key.trim()) throw new Error('A conversation key is required for closure records')
-      const record = makeClosureRecord({ key: key.trim(), kind, assessment, body, now, config: cfg })
-      const data = loadClosures()
-      data.records[record.key] = record
-      saveClosures(data)
-      return { ok: true, record, status: closureStatus(record, now) }
-    }) },
-    closureStatus(key) { return featureSerial(() => {
-      const record = key ? loadClosures().records[String(key)] ?? null : null
-      return { ok: true, record, status: closureStatus(record) }
-    }) },
-    reopenClosure({ key, reason = 'new-message', now = Date.now() } = {}) { return featureSerial(() => {
-      if (typeof key !== 'string' || !key.trim()) throw new Error('A conversation key is required for closure records')
-      const data = loadClosures(), current = data.records[key] ?? null
-      if (!current) return { ok: true, record: null }
-      const record = reopenClosure(current, { reason, now })
-      data.records[key] = record
-      saveClosures(data)
-      return { ok: true, record }
-    }) },
-    closurePrompt({ key, assessment, now = Date.now() } = {}) { return featureSerial(() => {
-      const cfg = closureConfig()
-      const record = key ? loadClosures().records[String(key)] ?? null : null
-      return { ok: true, text: closurePromptBlock(assessment, { record, now, config: cfg }), record }
-    }) },
-    closureSuppress({ key, reason, now = Date.now() } = {}) { return featureSerial(() => {
-      const record = key ? loadClosures().records[String(key)] ?? null : null
-      return { ok: true, suppressed: closureSuppressesWake(record, reason, now), record }
-    }) },
-    slangList({ status = null } = {}) { return featureSerial(() => {
-      const entries = readSlangState().filter(entry => !status || entry.status === status)
-      const { entries: capped, dropped } = capSlangEntries(entries, slangConfig().maxEntries)
-      return { ok: true, entries: capped, dropped, status: status || 'all', config: slangConfig() }
-    }) },
-    slangUpsert({ content, patch = {} } = {}) { return featureSerial(() => {
-      const cfg = slangConfig()
-      if (!cfg.enabled) { const error = new Error('黑话学习已关闭'); error.code = 'SLANG_DISABLED'; throw error }
-      const entries = readSlangState()
-      const result = upsertSlangEntry(entries, content, patch)
-      if (!result.entry) throw new Error('A slang term is required')
-      const saved = writeSlangState(result.entries)
-      return { ok: true, entry: result.entry, created: result.created, dropped: saved.dropped }
-    }) },
-    slangDelete(id) { return featureSerial(() => {
-      const entries = readSlangState(), next = entries.filter(entry => entry.id !== String(id ?? ''))
-      if (next.length === entries.length) throw new Error('Slang entry not found')
-      writeSlangState(next)
-      return { ok: true, deleted: entries.length - next.length }
-    }) },
-    slangContext({ max } = {}) { return featureSerial(() => {
-      const cfg = slangConfig()
-      if (!cfg.enabled) return { ok: true, text: '', enabled: false }
-      return { ok: true, text: buildSlangContext(readSlangState(), max ?? cfg.injectMax), enabled: true }
-    }) },
-    slangExtractionPrompt(messages) { return { ok: true, text: buildExtractionPrompt(messages) } },
-    slangResearchPrompt(candidates) { return { ok: true, text: buildResearchPrompt(candidates) } },
-    slangApplyExtraction({ text, messages = [] } = {}) { return featureSerial(() => {
-      const cfg = slangConfig()
-      if (!cfg.enabled) { const error = new Error('黑话学习已关闭'); error.code = 'SLANG_DISABLED'; throw error }
-      const entries = readSlangState(), applied = []
-      for (const item of parseExtractionJson(text)) {
-        const message = messages[Number(item.source_id) - 1]
-        const evidence = message ? [{ text: String(message.text ?? '').slice(0, 80), sender: String(message.sender ?? '').slice(0, 40) }] : []
-        const result = upsertSlangEntry(entries, item.content, { evidence })
-        if (result.entry) applied.push(result.entry)
-      }
-      const saved = writeSlangState(entries)
-      return { ok: true, applied, dropped: saved.dropped, maxEntries: cfg.maxEntries }
-    }) },
-    slangApplyResearch({ text, autoConfirm = true } = {}) { return featureSerial(() => {
-      const cfg = slangConfig()
-      if (!cfg.enabled) { const error = new Error('黑话学习已关闭'); error.code = 'SLANG_DISABLED'; throw error }
-      const entries = readSlangState(), applied = []
-      for (const item of parseResearchJson(text)) {
-        const confirmed = autoConfirm && item.confirmed === true
-        const patch = {
-          meaning: item.meaning, usage: item.usage, example: item.example, risk: item.risk,
-          sources: item.sources, ...(confirmed ? { status: SLANG_STATUS.CONFIRMED } : {}),
-        }
-        const result = upsertSlangEntry(entries, item.content, patch)
-        if (result.entry) applied.push(result.entry)
-      }
-      const saved = writeSlangState(entries)
-      return { ok: true, applied, dropped: saved.dropped, maxEntries: cfg.maxEntries }
-    }) },
-    historyCatchup({ key = '', state = {}, candidates = [], existingIds = [], blockedUsers = [], limit = null, now = Date.now(), persist = false } = {}) { return featureSerial(() => {
-      const cfg = historyConfig()
-      if (!cfg.enabled) return { ok: true, enabled: false, picked: [], summary: { incoming: 0, self: 0, total: 0 }, line: '', watermark: 0, nextWatermark: 0 }
-      const maxAgeMs = cfg.maxAgeMinutes * 60_000
-      const watermark = historyWatermark(state, { now, maxAgeMs })
-      const picked = selectMissedHistory(candidates, {
-        now, watermark, maxAgeMs, limit: limit ?? cfg.limit, existingIds, blockedUsers,
-      })
-      const summary = summarizeHistoryCatchup(picked)
-      const nextWatermark = picked.length ? Math.max(watermark, ...picked.map(message => Number(message.time) || 0)) : watermark
-      if (persist && key) {
-        const data = loadHistoryState()
-        data.keys[String(key)] = { at: nextWatermark, updatedAt: now }
-        mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
-        atomicJson(historyStateFile, data)
-      }
-      return { ok: true, enabled: true, watermark, nextWatermark, picked, summary, line: buildHistoryCatchupLine(summary), config: cfg }
-    }) },
-    historyStatus(key) { return featureSerial(() => {
-      const record = key ? loadHistoryState().keys[String(key)] ?? null : null
-      return { ok: true, record }
-    }) },
-    contextSnapshot(input = {}) { return buildContextSnapshot(input) },
     // 常驻卡注入（card-prompt.mjs）：同步取配置、卡文本与廉价指纹。
     cardInjectionConfig() { return injectionConfig() },
     cardPromptConversationKey,
@@ -1491,7 +1038,6 @@ export function createMemoryService({ stateDir, biliMemory = null, qqFeedFile = 
         revisionMax: Math.max(0, ...(loaded?.records ?? []).map(record => Number(record.revision) || 0)),
         damaged: exists && !loaded, degraded }
     }, { prepareArchive: false }) },
-    classifyMessage,
   }
   api.actmem = Object.freeze({
     status: () => api.actmemStatus(),

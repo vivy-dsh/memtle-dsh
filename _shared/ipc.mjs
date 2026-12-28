@@ -150,16 +150,14 @@ async function openComponent({ home, name, path, body, fetchImpl = fetch, timeou
   const base = loopback(discovery.baseUrl)
   if (typeof discovery.token !== 'string' || !/^[a-f0-9]{64}$/.test(discovery.token)) throw new Error(`${name} component is unavailable`)
   let response
-  const longRefresh = name === 'memory' && path === '/bili/refresh'
-  const signal = AbortSignal.timeout(Math.max(1000, Math.min(longRefresh ? 600000 : 130000, Number(timeoutMs) || 65000)))
+  const signal = AbortSignal.timeout(Math.max(1000, Math.min(130000, Number(timeoutMs) || 65000)))
   try {
     response = await fetchImpl(`${base}/dsh-${name}/internal${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { 'x-component-token': discovery.token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal,
     })
-  } catch { if (longRefresh && signal.aborted) throw new Error('B站记忆刷新等待超时；后台任务可能仍在运行，请稍后查看记忆状态')
-    throw new Error(`${name} component is unavailable`) }
+  } catch { throw new Error(`${name} component is unavailable`) }
   return response
 }
 

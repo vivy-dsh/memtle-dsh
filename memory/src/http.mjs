@@ -40,19 +40,6 @@ export function registerMemoryHttp(ctx, service) {
     try {
       if (url.pathname === `${prefix}/card` && req.method === 'GET') return send(res, 200, await service.snapshot())
       if (url.pathname === `${prefix}/card/preview` && req.method === 'GET') return send(res, 200, await service.cardPreview())
-      if (url.pathname === `${prefix}/previews` && req.method === 'GET') return send(res, 200, await service.previews())
-      if (url.pathname === `${prefix}/bili/brief` && req.method === 'GET') return send(res, 200, await service.biliBriefPreview())
-      if (url.pathname === `${prefix}/bili/share-history/backups` && req.method === 'GET') return send(res, 200, await service.biliShareHistoryBackups())
-      if (url.pathname === `${prefix}/qq-sync` && req.method === 'GET') return send(res, 200, await service.qqSyncStatus())
-      if (url.pathname === `${prefix}/modules` && req.method === 'GET') return send(res, 200, await service.moduleStatus())
-      if (url.pathname === `${prefix}/closure` && req.method === 'GET') return send(res, 200, await service.closureStatus(url.searchParams.get('key')))
-      if (url.pathname === `${prefix}/slang` && req.method === 'GET') return send(res, 200, await service.slangList({ status: url.searchParams.get('status') || null }))
-      if (url.pathname === `${prefix}/history` && req.method === 'GET') return send(res, 200, await service.historyStatus(url.searchParams.get('key')))
-      if ([`${prefix}/qq-sync/settings`, `${prefix}/qq-sync/run`, `${prefix}/qq-sync/purge`].includes(url.pathname) && req.method === 'POST') {
-        if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
-        const body = await readBody(req)
-        return send(res, 200, url.pathname.endsWith('/settings') ? await service.updateQqSync(body) : (url.pathname.endsWith('/purge') ? await service.purgeQqSync() : await service.syncQqFeed()))
-      }
       if (url.pathname === `${prefix}/archive` && req.method === 'GET') {
         const controller = new AbortController()
         const cancel = () => { if (!res.writableEnded) controller.abort() }
@@ -67,19 +54,8 @@ export function registerMemoryHttp(ctx, service) {
       if (url.pathname === `${prefix}/archive/status` && req.method === 'GET') return send(res, 200, await service.archiveStatus())
       if (url.pathname === `${prefix}/archive/record` && req.method === 'GET') return send(res, 200, await service.archiveRecord({ offset: url.searchParams.get('offset'), length: url.searchParams.get('length'), revision: url.searchParams.get('revision'), start: url.searchParams.get('start') || 0 }))
       if (url.pathname === `${prefix}/backups` && req.method === 'GET') return send(res, 200, { ok: true, backups: await service.backups() })
-      if (url.pathname === `${prefix}/sessions` && req.method === 'GET') return send(res, 200, { ok: true, sessions: await service.sessions.list() })
-      if (url.pathname === `${prefix}/session` && req.method === 'GET') return send(res, 200, { ok: true, ...await service.sessions.read(url.searchParams.get('key')) })
-      if (url.pathname === `${prefix}/session/backups` && req.method === 'GET') return send(res, 200, { ok: true, backups: await service.sessions.backups(url.searchParams.get('key')) })
-      if (url.pathname === `${prefix}/session/database-backups` && req.method === 'GET') return send(res, 200, { ok: true, backups: await service.sessions.databaseBackups() })
-      if (url.pathname === `${prefix}/bili/refresh` && req.method === 'POST') {
-        if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
-        await readBody(req)
-        return send(res, 200, await service.refreshBili())
-      }
-      if (url.pathname === `${prefix}/bili/share-history/restore` && req.method === 'POST') {
-        if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
-        const body = await readBody(req)
-        return send(res, 200, await service.restoreBiliShareHistory(String(body.name ?? '')))
+      if (url.pathname === `${prefix}/actmem/proposals` && req.method === 'GET') {
+        return send(res, 200, await service.pendingPins())
       }
       if (url.pathname === `${prefix}/restore` && req.method === 'POST') {
         if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
@@ -90,67 +66,17 @@ export function registerMemoryHttp(ctx, service) {
         if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
         return send(res, 200, await service.updateSettings(await readBody(req)))
       }
-      if (url.pathname === `${prefix}/owner-alert` && req.method === 'POST') {
-        if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
-        return send(res, 200, await service.updateOwnerAlert(await readBody(req)))
-      }
       // 常驻（pinned）提案：面板只能「列出待批」和「裁决」，不能凭空造提案。
       // 提案由模型经 memory_card_propose_pin 入队；面板这一侧是人读、人批的入口。
-      if (url.pathname === `${prefix}/actmem/proposals` && req.method === 'GET') {
-        return send(res, 200, await service.pendingPins())
-      }
       if (url.pathname === `${prefix}/actmem/decide-pin` && req.method === 'POST') {
         if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
         const body = await readBody(req)
         return send(res, 200, await service.decidePin({ id: body.id, decision: body.decision, decidedBy: 'panel' }))
       }
-      if (url.pathname === `${prefix}/owner-alert/check` && req.method === 'POST') {
-        if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
-        await readBody(req)
-        const result = await service.notifyOwnerIfNeeded()
-        return send(res, result.ok ? 200 : 503, result)
-      }
-      if (url.pathname === `${prefix}/sync-settings` && req.method === 'POST') {
-        if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
-        return send(res, 200, await service.updateSyncSettings(await readBody(req)))
-      }
-      if (url.pathname === `${prefix}/session` && req.method === 'POST') {
-        if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
-        const body = await readBody(req)
-        return send(res, 200, { ok: true, ...await service.sessions.write(body.key, body.value, body.revision, { backup: true }) })
-      }
-      if (url.pathname === `${prefix}/session/restore` && req.method === 'POST') {
-        if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
-        const body = await readBody(req)
-        return send(res, 200, { ok: true, ...await service.sessions.restore(body.key, body.name, body.revision) })
-      }
-      if (url.pathname === `${prefix}/session/database-restore` && req.method === 'POST') {
-        if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
-        const body = await readBody(req)
-        return send(res, 200, await service.sessions.recoverDatabase(String(body.name ?? '')))
-      }
       if (url.pathname === `${prefix}/card` && req.method === 'POST') {
         if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
         const body = await readBody(req)
         return send(res, 200, await service.action(String(body.action ?? ''), body))
-      }
-      const modulePosts = {
-        [`${prefix}/settings/module`]: body => service.updateModuleSettings(String(body.section || ''), body.changes),
-        [`${prefix}/session/dedupe`]: body => service.dedupeSessions(body.mappings),
-        [`${prefix}/closure/assess`]: body => service.assessClosure(body),
-        [`${prefix}/closure/save`]: body => service.saveClosure(body),
-        [`${prefix}/closure/reopen`]: body => service.reopenClosure(body),
-        [`${prefix}/slang/upsert`]: body => service.slangUpsert(body),
-        [`${prefix}/slang/delete`]: body => service.slangDelete(body.id),
-        [`${prefix}/slang/apply-extraction`]: body => service.slangApplyExtraction(body),
-        [`${prefix}/slang/apply-research`]: body => service.slangApplyResearch(body),
-        [`${prefix}/history/catchup`]: body => service.historyCatchup(body),
-        [`${prefix}/context/snapshot`]: body => service.contextSnapshot(body),
-      }
-      const modulePost = modulePosts[url.pathname]
-      if (req.method === 'POST' && modulePost) {
-        if (!String(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) return fail(415, 'JSON_REQUIRED', '请求必须使用 JSON', '刷新页面后重试')
-        return send(res, 200, await modulePost(await readBody(req)))
       }
       return fail(404, 'NOT_FOUND', '未知接口', '刷新记忆插件后重试')
     } catch (error) {
