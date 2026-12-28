@@ -2,7 +2,7 @@ import { subjectFromEnv } from '../../_shared/subject.mjs'
 import { isReadTool, digest } from '../../memory/src/work-view.mjs'
 import { evidenceTool, closedView } from './work-evidence.mjs'
 import { createWindow } from './window.mjs'
-import { contextBudget, requestBudget } from './window-common.mjs'
+import { stepBudget, requestBudget } from './window-common.mjs'
 export { contextBudget } from './window-common.mjs'
 
 export const name = 'diva-work-context'
@@ -84,10 +84,11 @@ export function apply(ctx) {
     const s = agent.session,
       previous = s.requestHeader()
     if (!previous) return null
-    const config = options.config ?? previous.config
-    const info = await ctx.llm.resolveModelInfo(config.provider, config.model, signal)
-    const measured = ctx.tokenMeter.measure(s, { ...previous, config }).totalTokens
-    const budget = contextBudget(info, config, measured, options.extra)
+    const budget = await stepBudget(ctx, s, previous, {
+      modelSelection: options.modelSelection ?? agent.model.current(),
+      signal,
+      extra: options.extra,
+    })
     if (!budget || (mode === 'pressure' && budget.pressure === 'keep')) return null
     const result = await window.replace(agent, {
       ...options,
@@ -125,8 +126,7 @@ export function apply(ctx) {
     active.set(s.id, agent)
     try {
       const extra = messages.reduce((n, m) => n + ctx.tokenMeter.estimateMessage(m), 0)
-      const config = { ...s.requestHeader()?.config, ...modelSelection }
-      await run(agent, 'pressure', signal, { turn, config, extra })
+      await run(agent, 'pressure', signal, { turn, modelSelection, extra })
     } catch (error) {
       ctx.logger.warn(error.message)
     }

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual as same } from 'node:util'
-import { checkpointPlan, contextBudget, priceOf, requestBudget, verifyPrefix } from './window-common.mjs'
+import { checkpointPlan, stepBudget, priceOf, requestBudget, verifyPrefix } from './window-common.mjs'
 
 const format = 'subject-surface-v1'
 const block = text => [{ type: 'text', text }]
@@ -111,10 +111,8 @@ async function replace(ctx, avatars, step, view, history, pending) {
   if (!reminders.length) return
   const stamp = () => [s.seq, s.surface.contentGeneration, s.requestHeader(), agent.inbox.hasPending]
   const before = stamp()
-  const config = { ...prior.config, ...modelSelection }
-  const info = await ctx.llm.resolveModelInfo(config.provider, config.model, signal)
-  const incoming = messages.reduce((n, m) => n + meter.estimateMessage(m), 0)
-  const budget = contextBudget(info, config, meter.measure(s, { ...prior, config }).totalTokens, incoming)
+  const extra = messages.reduce((n, m) => n + meter.estimateMessage(m), 0)
+  const budget = await stepBudget(ctx, s, prior, { modelSelection, signal, extra })
   if (!budget || (reminders.length < 3 && budget.pressure === 'keep' && !avatars.hasRevision(view, localThrough))) return
   const data = marker(s, avatars, view, visible, closed, localThrough)
   if (!data) return

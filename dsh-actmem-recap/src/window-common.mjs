@@ -62,14 +62,17 @@ export async function verifyPrefix(ctx, session) {
 // prices already present in the meter must not be added a second time.
 export function contextBudget(info, config, measured, incoming = 0, projected = 0) {
   const size = info.context?.contextWindow
-  const output = config.maxTokens ?? info.defaultMaxTokens
+  // Match DSH compaction-basic: only a declared cap reserves completion tokens.
+  // An omitted cap leaves generation to the provider. The window margin still applies.
+  const cap = config.maxTokens === undefined ? info.defaultMaxTokens : config.maxTokens
   if (
-    ![size, output, measured, incoming, projected].every((n) => Number.isFinite(n) && n >= 0) ||
+    ![measured, incoming, projected].every((n) => Number.isFinite(n) && n >= 0) ||
     !Number.isSafeInteger(size) ||
-    !Number.isSafeInteger(output) ||
-    !output
+    size <= 0 ||
+    (cap !== undefined && (!Number.isSafeInteger(cap) || cap <= 0))
   )
     return null
+  const output = cap ?? 0
   const margin = Math.ceil(size / 16)
   const limit = size - output - margin
   if (limit <= 0) return null
@@ -85,6 +88,15 @@ export function contextBudget(info, config, measured, incoming = 0, projected = 
     available: limit - used,
     pressure: used > limit ? 'hard' : used >= target ? 'soft' : 'keep',
   }
+}
+
+export async function stepBudget(ctx, session, prior, { modelSelection, signal, extra }) {
+  const config = { ...prior.config, ...modelSelection }
+  const info = await ctx.llm.resolveModelInfo(config.provider, config.model, signal)
+  // Like the agent loop, carry caller controls forward but refresh adapter defaults.
+  if (prior.adapterDefaults?.maxTokens === true) config.maxTokens = info.defaultMaxTokens
+  const measured = ctx.tokenMeter.measure(session, { ...prior, config }).totalTokens
+  return contextBudget(info, config, measured, extra)
 }
 
 export function requestBudget(meter, session, info, request) {
