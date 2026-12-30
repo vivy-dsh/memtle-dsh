@@ -232,7 +232,11 @@ window.__ModuleLoader__.load({
         const generation = ++refreshGeneration.current
         const [card, saved] = await Promise.allSettled([request('/card'), request('/backups')])
         if (generation !== refreshGeneration.current) return
-        if (card.status === 'fulfilled') setSnapshot(card.value)
+        if (card.status === 'fulfilled') {
+          setSnapshot(card.value)
+          const ids = new Set(card.value.records.map(record => record.id))
+          setSelected(current => current.filter(id => ids.has(id)))
+        }
         else setSnapshot(null)
         if (saved.status === 'fulfilled') setBackups(saved.value.backups || [])
         const failure = [card, saved].find(result => result.status === 'rejected')
@@ -240,6 +244,30 @@ window.__ModuleLoader__.load({
         return !failure
       }, [])
       useEffect(() => { void refresh() }, [refresh])
+      // 另一端的操作只在版本变化时触发完整读取。保留筛选、草稿和仍存在的勾选项。
+      useEffect(() => {
+        if (!Unified || busy || !snapshot?.version || typeof document === 'undefined') return
+        let stopped = false, checking = false
+        const check = async () => {
+          if (stopped || checking || document.hidden) return
+          checking = true
+          const generation = refreshGeneration.current
+          try {
+            const { version } = await request('/card/version')
+            if (!stopped && generation === refreshGeneration.current && version && version !== snapshot.version) await refresh()
+          } catch { /* 短暂离线保留已显示的卡片，下次再查。 */ }
+          finally { checking = false }
+        }
+        const timer = setInterval(check, 5000)
+        document.addEventListener('visibilitychange', check)
+        window.addEventListener('focus', check)
+        return () => {
+          stopped = true
+          clearInterval(timer)
+          document.removeEventListener('visibilitychange', check)
+          window.removeEventListener('focus', check)
+        }
+      }, [Unified, busy, snapshot?.version, refresh])
       // 常驻提案只在「记忆卡」页用到，按需加载而不是并进 refresh：
       // 概览页没必要为它多打一次请求。
       const loadProposals = useCallback(async () => {

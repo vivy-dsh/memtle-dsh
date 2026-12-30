@@ -39,6 +39,7 @@ export function registerMemoryHttp(ctx, service) {
     const url = new URL(req.url, 'http://127.0.0.1')
     try {
       if (url.pathname === `${prefix}/card` && req.method === 'GET') return send(res, 200, await service.snapshot())
+      if (url.pathname === `${prefix}/card/version` && req.method === 'GET') return send(res, 200, { ok: true, version: service.cardVersion() })
       if (url.pathname === `${prefix}/card/preview` && req.method === 'GET') return send(res, 200, await service.cardPreview())
       if (url.pathname === `${prefix}/archive` && req.method === 'GET') {
         const controller = new AbortController()

@@ -165,14 +165,18 @@ export function createMemoryService({ stateDir, qqConfigFile = null, subject = n
   function platformCardSource(platform) {
     return platform === 'bili' ? paths.promptBili : paths.promptQq
   }
+  function fileStamp(file) {
+    try { const info = statSync(file); return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}` }
+    catch (error) { return error?.code === 'ENOENT' ? 'missing' : `error:${error?.code ?? 'unknown'}` }
+  }
+  function cardVersion() {
+    return createHash('sha256').update([paths.json, configFile, eventsFile].map(fileStamp).join('|')).digest('hex')
+  }
   function platformCardFingerprint(platform, conversationKey = '') {
     const files = platform === 'qq'
       ? [paths.json, configFile, qqConfigFile, sessionMapFile].filter(Boolean)
       : [platformCardSource(platform)]
-    return JSON.stringify([platform, conversationKey, files.map(file => {
-      try { const info = statSync(file); return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}` }
-      catch (error) { return error?.code === 'ENOENT' ? 'missing' : `error:${error?.code ?? 'unknown'}` }
-    })])
+    return JSON.stringify([platform, conversationKey, files.map(fileStamp)])
   }
   function platformCardText(platform, conversationKey = '', { compact = false } = {}) {
     if (config().enabled === false) return ''
@@ -797,6 +801,7 @@ export function createMemoryService({ stateDir, qqConfigFile = null, subject = n
       await processPending()
       return { ok: true, duplicate: exists }
     }, { prepareArchive: false }) },
+    cardVersion,
     snapshot() { return serial(async () => {
       await processPending()
       const current = card()
@@ -821,7 +826,7 @@ export function createMemoryService({ stateDir, qqConfigFile = null, subject = n
       const recent = [...current.records]
         .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
         .slice(0, 5)
-      return { ok: true, records, recent, firstMet, status, config: cfg, archiveOut: api.archiveOutStatus() }
+      return { ok: true, version: cardVersion(), records, recent, firstMet, status, config: cfg, archiveOut: api.archiveOutStatus() }
     }) },
     maintenance(now = Date.now()) { return serial(async () => {
       if (existsSync(settingsPending) || existsSync(restorePending)) await processPending()

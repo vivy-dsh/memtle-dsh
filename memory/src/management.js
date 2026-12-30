@@ -301,6 +301,31 @@ function createManagement(React, palace, css) {
       } catch (e) { if (id === generation.current) setError(e.message) }
     }, [])
     useEffect(() => { void refreshStatus() }, [view, section, refreshStatus])
+    // 模型加载与卡片更新独立。轻量查询模型状态，避免反复扫描整个长期库。
+    useEffect(() => {
+      if (!snapshot?.models || typeof document === 'undefined') return
+      let stopped = false, checking = false
+      const check = async () => {
+        if (stopped || checking || document.hidden) return
+        checking = true
+        const current = generation.current
+        try {
+          const { models } = await palace.request('/models/status')
+          if (stopped || current !== generation.current || !models) return
+          if (models.embedding !== snapshot.models.embedding || models.error !== snapshot.models.error) {
+            await refreshStatus()
+          }
+        } catch { /* 保留上一次状态，恢复连接后重查。 */ }
+        finally { checking = false }
+      }
+      const timer = setInterval(check, 5000)
+      document.addEventListener('visibilitychange', check)
+      return () => {
+        stopped = true
+        clearInterval(timer)
+        document.removeEventListener('visibilitychange', check)
+      }
+    }, [snapshot, refreshStatus])
     const shared = { snapshot, notify, refreshStatus }
     async function reopen() {
       setReopening(true)
@@ -327,7 +352,7 @@ function createManagement(React, palace, css) {
     const problem = m.error || error || m.restoreNeedsRefresh || queues?.conflicts || queues?.invalid ||
       snapshot?.models?.error || ['error', 'degraded'].includes(snapshot?.state)
     const ready = m.snapshot && snapshot?.state === 'ready'
-    const status = problem ? '需要处理' : !ready ? '准备中' : !m.snapshot.config.enabled ? '短期已关闭' : '运行正常'
+    const status = problem ? '需要处理' : !ready || snapshot.models?.embedding === 'loading' ? '准备中' : !m.snapshot.config.enabled ? '短期已关闭' : '运行正常'
     const nav = [['archive', '记忆档案'], ['rooms', '房间'], ['graph', '知识图谱'], ['diary', '日记']]
     function longContent() {
       if (longTab === 'rooms') return h(palace.PalaceTab, { key: version, notify, onOpenProject(project) {
