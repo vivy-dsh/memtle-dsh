@@ -4,12 +4,12 @@ MEMTLE 给本地 DSH Web 增加记忆卡、长期归档和逐轮回顾。安装�
 
 ## 在空白 DSH 中启动
 
-以下命令使用 Node.js 24.22.3、npm 12 和官方 `@deepseek-ai/dsh@0.4.0-rc.2`。使用 GitHub [v0.8.0 源码](https://github.com/vivy-dsh/memtle-dsh/releases/tag/v0.8.0)，无需全局安装 CLI。选择一个新目录执行。若已解压源码，直接进入解压后的目录，从 `npm ci` 开始。
+以下命令使用 Node.js 24.22.3、npm 12 和官方 `@deepseek-ai/dsh@0.4.0-rc.2`。使用 GitHub [v0.8.1 源码](https://github.com/vivy-dsh/memtle-dsh/releases/tag/v0.8.1)，无需全局安装 CLI。选择一个新目录执行。若已解压源码，直接进入解压后的目录，从 `npm ci` 开始。
 
 ### Windows PowerShell
 
 ```powershell
-git clone --branch v0.8.0 --depth 1 https://github.com/vivy-dsh/memtle-dsh.git
+git clone --branch v0.8.1 --depth 1 https://github.com/vivy-dsh/memtle-dsh.git
 Set-Location memtle-dsh
 npm ci
 $env:DSH_HOME = [IO.Path]::GetFullPath((Join-Path $PWD '../memtle-home'))
@@ -23,7 +23,7 @@ npx --yes @deepseek-ai/dsh@0.4.0-rc.2 web --host 127.0.0.1 --port 0
 ### macOS / Linux shell
 
 ```sh
-git clone --branch v0.8.0 --depth 1 https://github.com/vivy-dsh/memtle-dsh.git
+git clone --branch v0.8.1 --depth 1 https://github.com/vivy-dsh/memtle-dsh.git
 cd memtle-dsh
 npm ci
 export DSH_HOME="$(dirname "$PWD")/memtle-home"
