@@ -186,7 +186,11 @@ export class EmbeddingService {
     const tokenizer = embedder.tokenizer
     if (role === 'query' && tokenizer?.unk_token && typeof tokenizer.tokenize === 'function') {
       const tokens = tokenizer.tokenize(text)
-      if (tokens.length && tokens.every(token => token === tokenizer.unk_token)) {
+      // MiniLM can map unrelated Han questions to almost identical vectors.
+      // Ignore punctuation when comparing known and unknown tokens.
+      const unknown = tokens.filter(token => token === tokenizer.unk_token).length
+      const known = tokens.filter(token => token !== tokenizer.unk_token && /[\p{L}\p{N}]/u.test(token)).length
+      if (unknown > known && (!known || /\p{Script=Han}/u.test(text))) {
         const error = new EmbeddingUnavailableError('当前模型无法识别查询文字', '请换用支持该语言的模型')
         error.code = 'MEMPALACE_QUERY_UNKNOWN'
         throw error

@@ -256,7 +256,7 @@ function createManagement(React, palace, css) {
         !semantic && pick('排序', 'sort', [['newest', '最新优先'], ['oldest', '最早优先'], ['importance', '重要度优先']]),
         filtered && button('重置', () => change(defaults), null, 'quiet')),
       fallback && h('p', { className: 'mp-hint', role: 'status' }, data.fallbackReason === 'unknown-query'
-        ? '当前模型无法识别这些文字，已用关键词检索。可在长期记忆设置中换用支持该语言的模型。'
+        ? '当前模型无法充分识别查询文字，已用关键词检索。可在长期记忆设置中换用支持该语言的模型。'
         : '未获得语义匹配，已用关键词检索'),
       !nearby && !rows.length && data?.fallbackReason === 'no-vector-match' && button('查看相近记录', () => setNearbyFor(f)),
       nearby && button('返回严格检索', () => setNearbyFor(null)),

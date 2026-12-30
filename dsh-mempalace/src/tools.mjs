@@ -146,8 +146,8 @@ export function createTools(service) {
         + 'previous conversations and "what did we decide about X"); action:"recall" browses recent entries in one room '
         + '(`project`) by time — the deterministic way to answer "what have we been doing in room X". '
         + 'A memory card prints `#e4k2p`: that id is addressed exactly with memory_browse action:"entry" id:"e4k2p", '
-        + 'no search involved. Semantic hits carry cosine scores. Mixed results also include keyword and recent evidence; mode=keyword means the embedding backend '
-        + 'was unavailable.',
+        + 'no search involved. Semantic hits carry cosine scores. Mixed results also include keyword and recent evidence. '
+        + 'Keyword mode uses literal terms and does not imply an embedding service failure.',
       parameters: parameters({
         action: { type: 'string', enum: ['search', 'recall'], description: 'search = by meaning; recall = recent entries in a room, by time.' },
         query: { type: 'string', description: 'search only: what to look for, in natural language (required for search).' },
@@ -172,9 +172,9 @@ export function createTools(service) {
               // A dead end is the most common failure the model hits, and "no results" alone
               // leaves it stuck: it either gives up or retries with the same words. Name the
               // two moves that actually work — widen the search, or look at what exists.
-              const hint = search.mode === 'keyword'
-                ? '（正在用关键字回退检索：向量模型不可用，措辞对不上就搜不到）'
-                : ''
+              const hint = search.fallbackReason === 'unknown-query'
+                ? '（当前模型无法充分识别查询文字，已用关键词检索。请优先使用原文中的词语。）'
+                : search.mode === 'keyword' ? '（已用关键词检索，措辞不同可能无法命中。）' : ''
               return result(
                 `No memories found for: "${query}"${hint}\n`
                 + '可以试试：放宽关键词（少几个修饰词）；用 action:"recall" 按房间+时间看最近条目；'

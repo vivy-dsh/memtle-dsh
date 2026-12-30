@@ -1250,7 +1250,7 @@ export class MemoryStore {
       }
     }
 
-    if (unknownQuery) throw new Error('当前模型无法识别查询文字，请换用支持该语言的模型或启用关键词回退')
+    if (unknownQuery) throw new Error('当前模型无法充分识别查询文字，请换用支持该语言的模型或启用关键词回退')
     throw new Error(this.lastEmbeddingError
       ? `语义检索不可用（${this.lastEmbeddingError}），且${this.ftsEnabled ? '关键字回退已关闭' : '关键字索引未启用'}`
       : `语义检索不可用，且${this.ftsEnabled ? '关键字回退已关闭' : '关键字索引未启用'}`)
