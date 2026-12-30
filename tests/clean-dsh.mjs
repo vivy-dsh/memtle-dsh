@@ -94,6 +94,9 @@ async function check(stage) {
     }
     console.log(stage, '+ archive read', Date.now() - start, 'ms')
     const palace = '/dsh-mempalace/api/'
+    assert.equal((await api(palace + 'config')).cloudAvailable, false)
+    assert.equal((await api(palace + 'config', { embeddingSource: 'cloud' }, 400)).code, 'CLOUD_UNAVAILABLE')
+    assert.equal((await api(palace + 'config')).config.embeddingSource, 'local')
     const entry = palace + 'entry?id=ab12'
     const denied = await fetch(origin + entry, { redirect: 'manual' })
     assert([401, 403].includes(denied.status))

@@ -24,6 +24,7 @@ export function mountMemory(ctx, storageKey, home = projectHome(process.env)) {
   const service = createMemoryService({
     stateDir,
     drainOnEntry: Boolean(storageKey),
+    enforcePinQuota: Boolean(storageKey),
     qqConfigFile: env.SURFCHANNEL_QQ_CONFIG || env.SURFCORE_QQ_CONFIG || env.SURFCHANNEL_QQ_ROOT || env.SURFCHANNEL_DIR
       ? null : join(home, 'surfchannel', 'qq', 'config.json'),
     subject: () => storageKey ?? resolveSubject({ env, webServer: ctx.webServer }),

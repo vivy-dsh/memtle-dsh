@@ -1,3 +1,5 @@
+import { readEmbeddingSlot } from './store/capability_slot.mjs'
+
 const prefix = '/dsh-mempalace/api'
 const DEFAULT_BODY_LIMIT = 512 * 1024
 const IMPORT_BODY_LIMIT = 10 * 1024 * 1024
@@ -274,6 +276,7 @@ export function registerMempalaceHttp(ctx, service, storageKey) {
           return send(res, 200, {
             ok: true,
             config: snapshot.config,
+            ...(storageKey ? { cloudAvailable: readEmbeddingSlot({ home: service.home }).ok } : {}),
             models: snapshot.models,
             embedding: snapshot.embedding,
             space: snapshot.space ?? null,
@@ -289,6 +292,9 @@ export function registerMempalaceHttp(ctx, service, storageKey) {
         if (route === '/config' && req.method === 'POST') {
           if (!requireJson(req, fail)) return
           const body = await readBody(req)
+          if (storageKey && body?.embeddingSource === 'cloud' && !readEmbeddingSlot({ home: service.home }).ok) {
+            return fail(400, 'CLOUD_UNAVAILABLE', '未配置云端向量服务，请使用本地模型。')
+          }
           return send(res, 200, { ok: true, config: await service.updateConfig(body) })
         }
         if (route === '/export' && req.method === 'GET') {

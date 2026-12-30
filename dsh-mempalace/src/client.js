@@ -993,7 +993,9 @@ window.__ModuleLoader__.load({
               onChange: event => setConfig({ ...config, embeddingSource: event.target.value }),
             },
               h('option', { value: 'local' }, '本地模型'),
-              h('option', { value: 'cloud' }, '云端 / 世界网关')))),
+              section === 'all' || settingsFeed?.cloudAvailable
+                ? h('option', { value: 'cloud' }, '云端 / 世界网关')
+                : config.embeddingSource === 'cloud' && h('option', { value: 'cloud', disabled: true }, '云端未配置，请切换到本地模型')))),
           h('div', { className: 'mz-row' },
             h(Field, { label: '向量模型' }, h('input', { value: config.embeddingModel, onChange: event => setConfig({ ...config, embeddingModel: event.target.value }) })),
             h(Field, { label: '话题模型（留空关闭）' }, h('input', { value: config.topicModel, onChange: event => setConfig({ ...config, topicModel: event.target.value }) })),
@@ -1084,7 +1086,9 @@ window.__ModuleLoader__.load({
             h('span', null, `状态目录：${settingsFeed.paths.stateDir}`),
             h('span', null, `数据库：${settingsFeed.paths.dbPath}`)) : null,
           settingsFeed?.diagnostics ? h('pre', { className: 'mz-pre' }, JSON.stringify(settingsFeed.diagnostics, null, 2)) : section === 'all' && h('p', { className: 'mz-hint' }, '未找到 setup 诊断文件；运行 npm run setup:mempalace 后重启服务。'),
-          h('p', { className: 'mz-hint' }, '模型首次使用时会下载到缓存目录；中国网络可使用 https://hf-mirror.com。本插件不再记录对话；新个人记忆由 ActMem 写入，历史归档仍可检索。')),
+          h('p', { className: 'mz-hint' }, section === 'all'
+            ? '模型首次使用时会下载到缓存目录；中国网络可使用 https://hf-mirror.com。本插件不再记录对话；新个人记忆由 ActMem 写入，历史归档仍可检索。'
+            : '本地模型首次使用时会下载到缓存目录。模型不可用时，可用原文检索查找档案。')),
         ),
         section !== 'model' && h(React.Fragment, null,
         h(Card, { title: '导入 / 导出' },

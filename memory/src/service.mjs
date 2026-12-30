@@ -33,7 +33,7 @@ export function pinnedInUse(records) {
 }
 
 /** Owns all writes to the memory card and event journal. */
-export function createMemoryService({ stateDir, qqConfigFile = null, subject = null, archiveSend = null, drainOnEntry = false, now = () => Date.now() }) {
+export function createMemoryService({ stateDir, qqConfigFile = null, subject = null, archiveSend = null, drainOnEntry = false, enforcePinQuota = false, now = () => Date.now() }) {
   if (!stateDir) throw new Error('Memory state directory is required')
   const paths = resolveMemoryCardPaths(join(stateDir, 'data'))
   const configFile = join(stateDir, 'config.json')
@@ -739,7 +739,12 @@ export function createMemoryService({ stateDir, qqConfigFile = null, subject = n
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Invalid memory action payload')
     payload = safeManualPayload(action, payload)
     const { card: current } = await prepareActMem()
+    // Check the preview before writing the journal. Merges can free an occupied slot.
+    const previousPins = enforcePinQuota ? pinnedInUse(current.records).length : 0
     if (action !== 'maintain') applyManualAction(current, action, payload, cfg, at)
+    if (enforcePinQuota && pinnedInUse(current.records).length > Math.max(PIN_QUOTA, previousPins)) {
+      throw new ActMemError('PIN_QUOTA_EXCEEDED', '常驻记忆已满，请先取消一条常驻。')
+    }
     backupCard()
     const pending = { version: 1, id: randomUUID(), action, payload, now: at, config: JSON.stringify(cfg), archive: archiveSnapshot() }
     atomicJson(manualActionFile, pending)

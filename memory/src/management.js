@@ -240,6 +240,7 @@ function createManagement(React, palace, css) {
     }, [f, version, retry])
     const pick = (label, key, values) => select(label, f[key], values, value => change({ ...f, page: 0, [key]: value }))
     const rows = data?.items || data?.results || []
+    const fallback = semantic && data?.mode === 'keyword'
     const filtered = Object.keys(defaults).some(key => defaults[key] !== f[key])
     return h(React.Fragment, null,
       h('div', { className: 'mt-row mt-tools' },
@@ -252,12 +253,13 @@ function createManagement(React, palace, css) {
         !semantic && pick('时间', 'days', [['', '全部时间'], ['7', '近 7 天'], ['30', '近 30 天'], ['90', '近 90 天']]),
         !semantic && pick('排序', 'sort', [['newest', '最新优先'], ['oldest', '最早优先'], ['importance', '重要度优先']]),
         filtered && button('重置', () => change(defaults), null, 'quiet')),
+      fallback && h('p', { className: 'mp-hint', role: 'status' }, '语义不可用，已用关键词检索'),
       semantic && !f.q.trim() ? empty('按含义查找', '输入一句话，查找意思相近的长期记忆。', null, 'search')
         : !data ? loading('正在检索档案…') : data.error ? failure(data.error, () => setRetry(retry + 1))
           : !rows.length ? empty(filtered ? '没有匹配的档案' : '还没有长期记忆',
             filtered ? '试试其他关键词或筛选条件。' : '带原文的记忆归档后会出现在这里，也可以从设置中导入。', null, 'long')
             : h(React.Fragment, null,
-              h('p', { className: 'mp-hint' }, semantic ? (data.mode === 'keyword' ? '语义不可用，已用关键词检索' : data.mode === 'mixed' ? '语义和关键词匹配' : '语义匹配') : '共 ' + data.total + ' 条，含分块'),
+              !fallback && h('p', { className: 'mp-hint' }, semantic ? (data.mode === 'mixed' ? '语义和关键词匹配' : '语义匹配') : '共 ' + data.total + ' 条，含分块'),
               ...rows.map(row => archiveRow(row, fmtStamp, data.mode)),
               !semantic && pager(f.page, Math.ceil(data.total / limit), page => change({ ...f, page }))))
   }
@@ -283,6 +285,7 @@ function createManagement(React, palace, css) {
     const [dialog, show] = useState(null)
     const [snapshot, setSnapshot] = useState(null)
     const [error, setError] = useState('')
+    const [reopening, setReopening] = useState(false)
     const [version, setVersion] = useState(0)
     const [toast, setToast] = useState(null)
     const generation = useRef(0)
@@ -299,6 +302,15 @@ function createManagement(React, palace, css) {
     }, [])
     useEffect(() => { void refreshStatus() }, [view, section, refreshStatus])
     const shared = { snapshot, notify, refreshStatus }
+    async function reopen() {
+      setReopening(true)
+      try {
+        await palace.request('/retry', {})
+        setVersion(v => v + 1)
+        notify('ok', '长期记忆数据层已重新打开')
+      } catch (e) { notify('error', '重新打开失败，' + e.message) }
+      finally { await refreshStatus(); setReopening(false) }
+    }
     const refresh = () => {
       void m.refresh()
       void refreshStatus()
@@ -347,6 +359,9 @@ function createManagement(React, palace, css) {
       h('div', { className: 'mp-body', key: section || view, id: 'mt-content', role: 'tabpanel', 'aria-labelledby': 'mt-' + (section || view) },
         h('div', { className: 'mp-panel' },
           m.error && failure(m.error, refresh), error && failure(error, refresh),
+          snapshot?.state === 'degraded' && h('div', { className: 'mp-alert danger', role: 'alert' },
+            h('span', null, '长期记忆暂时不可用。', snapshot.error, ' ', snapshot.hint),
+            button('重新打开数据层', reopen, 'refresh', 'ghost', { disabled: reopening })),
           m.restoreNeedsRefresh && failure('记忆卡已替换，请重新读取状态。', refresh),
           section ? h(Settings, { m, section, shared }) : view === 'short' ?
             h(ShortView, { m, show, approvals: () => setSection('rules') }) :

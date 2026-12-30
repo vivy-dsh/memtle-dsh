@@ -88,6 +88,7 @@ export function mountPalace(ctx, pluginConfig = {}, storageKey, home = process.e
     developerModeOff: () => false,
     logger: ctx.logger,
     setupMarkerPath,
+    installCommand: storageKey ? '在 Memtle 源码目录运行 npm ci' : undefined,
     subject: () => storageKey ?? resolveSubject({ env: process.env, webServer: ctx.webServer }),
     resolveKey: async ref => {
       const credentials = ctx.get('credentials')

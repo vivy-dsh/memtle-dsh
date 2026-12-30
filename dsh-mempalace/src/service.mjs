@@ -25,7 +25,7 @@ function errorMessage(error) {
 
 export class MempalaceService {
   constructor({
-    stateDir, config, logger = console, setupMarkerPath = '', subject = null,
+    stateDir, config, logger = console, setupMarkerPath = '', subject = null, installCommand = '运行 npm run setup:mempalace',
     home = null, resolveKey = null, fetch = null, now, sleep, developerModeOff = () => false,
   }) {
     this.stateDir = stateDir
@@ -33,6 +33,7 @@ export class MempalaceService {
     this.config = config
     this.logger = logger
     this.setupMarkerPath = setupMarkerPath
+    this.installCommand = installCommand
     this.subject = subject
     this.resolveKey = resolveKey || (async ref => process.env[ref] ?? null)
     this.fetch = fetch
@@ -69,7 +70,7 @@ export class MempalaceService {
   #degraded(error) {
     const wrapped = new Error(`记忆宫殿数据层不可用：${errorMessage(error)}`)
     wrapped.code = 'MEMPALACE_UNAVAILABLE'
-    wrapped.hint = this.readyHint || '运行 npm run setup:mempalace 安装原生依赖后重启服务'
+    wrapped.hint = this.readyHint || this.installCommand + ' 安装原生依赖后重启服务'
     return wrapped
   }
 
@@ -105,12 +106,12 @@ export class MempalaceService {
         // the wrong place — and corruption is recoverable from backups/, while permissions
         // advice says nothing about that.
         this.readyHint = /better-sqlite3|sqlite-vec|Cannot find|ERR_MODULE|NODE_MODULE_VERSION/i.test(this.readyError)
-          ? '原生依赖未安装或不匹配：运行 npm run setup:mempalace，然后重启服务'
+          ? '原生依赖未安装或不匹配，请' + this.installCommand + '，然后重启服务'
           : /malformed|not a database|database disk image|SQLITE_CORRUPT/i.test(this.readyError)
             ? `数据库文件损坏：停服后用 ${path.join(this.stateDir, 'backups')} 里最近的 memories-*.db 覆盖 memories.db，然后点「重新打开数据层」（本进程内即可恢复，无需重启；目录为空说明还没备份过）`
             : /unable to open database|SQLITE_CANTOPEN|EACCES|EPERM|ENOSPC/i.test(this.readyError)
               ? '检查 $DSH_HOME/mempalace 的读写权限与磁盘空间'
-              : '数据层打开失败：见 error 字段；可先运行 npm run setup:mempalace 重装依赖'
+              : '数据层打开失败，请先检查错误信息。可' + this.installCommand + ' 重装依赖'
         this.logger.warn?.(`dsh-mempalace: ${this.readyError}`)
         try { store.close() } catch { /* not opened */ }
         throw error

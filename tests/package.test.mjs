@@ -78,6 +78,52 @@ test('a clean home needs no user identity, survives restart and never switches s
   assert.throws(() => localStorageKey(a, {}), /mismatch/)
 })
 
+test('unified panel reopens an unavailable archive before reloading status', async () => {
+  const factory = runInNewContext(readFileSync(new URL('../memory/src/management.js', import.meta.url), 'utf8') + '\ncreateManagement')
+  const calls = [], state = [], effects = []
+  let cursor = 0
+  const render = factory({
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState(initial) {
+      const i = cursor++
+      if (!(i in state)) state[i] = initial
+      return [state[i], value => { state[i] = typeof value === 'function' ? value(state[i]) : value }]
+    },
+    useEffect: fn => effects.push(fn), useRef: current => ({ current }), useCallback: fn => fn,
+  }, { request: async (path, body) => {
+    calls.push([path, body ? 'POST' : 'GET'])
+    return { snapshot: { state: calls.length === 1 ? 'degraded' : 'ready' } }
+  } }, '')
+  const tree = () => { cursor = 0; return render({ refresh() {} }) }
+  function reopen(node) {
+    if (node?.type === 'button' && node.children.includes('重新打开数据层')) return node
+    return node?.children?.map(reopen).find(Boolean)
+  }
+  tree()
+  effects[0]()
+  await new Promise(resolve => setImmediate(resolve))
+  const action = reopen(tree())
+  assert(action, 'missing recovery action')
+  await action.props.onClick()
+  assert.deepEqual(calls, [['/status', 'GET'], ['/retry', 'POST'], ['/status', 'GET']])
+  assert.equal(reopen(tree()), undefined)
+})
+
+test('standalone manual actions count only net new pins, including merged cards', async t => {
+  const { createMemoryService } = await import('../memory/src/service.mjs')
+  const home = mkdtempSync(join(tmpdir(), 'memtle-quota-'))
+  const m = createMemoryService({ stateDir: join(home, 'memory'), enforcePinQuota: true, subject: () => localStorageKey(home, {}) })
+  t.after(() => m.dispose())
+  for (const text of ['山川', '灯塔', '潮汐', '港口', '风向', '日期', '航线']) await m.action('add', { text, scope: 'local' })
+  const ids = (await m.snapshot()).records.map(r => r.id)
+  assert.equal(ids.length, 7)
+  for (const id of ids.slice(0, 5)) await m.action('pin', { id })
+  await assert.rejects(m.action('merge-memories', { ids: ids.slice(5), pinned: true }), { code: 'PIN_QUOTA_EXCEEDED' })
+  await assert.rejects(m.action('pin', { id: ids[5] }), { code: 'PIN_QUOTA_EXCEEDED' })
+  assert((await m.action('merge-memories', { ids: ids.slice(4), pinned: true })).ok)
+  assert.equal((await m.snapshot()).records.filter(r => r.pinned).length, 5)
+})
+
 test('committed card triggers delivery and cold vectors catch up without a maintenance tick', async t => {
   const { createMemoryService } = await import('../memory/src/service.mjs')
   const { MempalaceService } = await import('../dsh-mempalace/src/service.mjs')

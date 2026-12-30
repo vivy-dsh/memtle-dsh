@@ -309,6 +309,7 @@ window.__ModuleLoader__.load({
       const selectedRecords = cardRecords.filter(record => selected.includes(record.id))
       const selectedHasNonOwner = selectedRecords.some(record => !record.tags?.includes('owner'))
       const selectedHasFirstMet = selectedRecords.some(record => record.firstMet)
+      const mergeFull = Unified && cardRecords.filter(r => r.pinned && !r.retiredAt && !selected.includes(r.id)).length >= 5
       const memoryPages = Math.max(1, Math.ceil(filteredRecords.length / listView.pageSize))
       const currentMemoryPage = Math.min(memoryPage, memoryPages - 1)
       const pageRecords = filteredRecords.slice(currentMemoryPage * listView.pageSize, (currentMemoryPage + 1) * listView.pageSize)
@@ -527,10 +528,10 @@ window.__ModuleLoader__.load({
           h('p', { className: 'mp-hint' }, '每次合并最多 50 条，标记初次互动最多 20 条；这个位置不会自动产生，只能手动指定。'),
           grid([
             field('合并后的事件标题', h('input', { 'aria-label': '合并后的事件标题', value: mergeTitle, placeholder: '合并后的事件标题（可选）', onChange: e => setMergeTitle(e.target.value) })),
-            h('label', { className: 'mp-check' }, h('input', { 'aria-label': '合并后置顶', type: 'checkbox', checked: mergePinned, onChange: e => setMergePinned(e.target.checked) }), '合并后置顶'),
+            h('label', { className: 'mp-check' }, h('input', { 'aria-label': '合并后置顶', type: 'checkbox', checked: !mergeFull && mergePinned, disabled: Boolean(mergeFull), onChange: e => setMergePinned(e.target.checked) }), mergeFull ? '常驻已满，合并后不置顶' : '合并后置顶'),
           ], { wide: true }),
           actions([
-            button('合并所选', () => act({ action: 'merge-memories', ids: selected, title: mergeTitle, pinned: mergePinned }), { disabled: busy || selected.length < 2 || selected.length > 50 || selectedHasFirstMet, kind: 'primary' }),
+            button('合并所选', () => act({ action: 'merge-memories', ids: selected, title: mergeTitle, pinned: !mergeFull && mergePinned }), { disabled: busy || selected.length < 2 || selected.length > 50 || selectedHasFirstMet, kind: 'primary' }),
             button('标记初次互动', () => act({ action: 'set-first-meet', ids: selected }), { disabled: busy || !selected.length || selected.length > 20 || selectedHasNonOwner }),
             button('清除初次互动', () => act({ action: 'clear-first-meet' }), { kind: 'danger' }),
           ]),
