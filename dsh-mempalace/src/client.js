@@ -140,11 +140,14 @@ window.__ModuleLoader__.load({
       .mz-bar-fill{height:100%;border-radius:999px;background:var(--mz-chart);transition:width .3s ease}
       .mz-bar-label{flex:0 1 110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--mz-fg3)}
       .mz-bar-count{min-width:28px;text-align:right;font-size:11.5px;color:var(--mz-fg3);font-variant-numeric:tabular-nums}
-      .mz-svg{display:block;width:100%;height:auto}
+      .mz-rooms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,148px),1fr));gap:10px}
+      .mz-room{display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:12px;min-width:0;border:1px solid var(--mz-line);border-radius:10px;background:var(--mz-bg1);color:inherit;font:inherit;text-align:left;cursor:pointer}
+      .mz-room:hover,.mz-room:focus-visible{border-color:var(--mz-chart);background:var(--dsw-alias-interactive-bg-hover)}
+      .mz-room strong{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+      .mz-room span{font-size:12px;color:var(--mz-fg2)}
+      .mz-ring{display:block;margin:auto;max-width:100%}
       .mz-spark{display:block;width:100%;height:120px}
-      .mz-svg g[role=button]{cursor:pointer}
-      .mz-svg g[role=button]:focus-visible{outline:none}
-      .mz-svg g[role=button]:focus-visible circle{stroke-width:3}
+      .mz-ring g[role=button]:focus-visible circle{stroke-width:3}
       .mz-file{max-width:100%;font-size:12px;color:var(--mz-fg2)}
       .mz-file::file-selector-button{margin-right:8px;height:28px;padding:0 11px;border:1px solid var(--mz-line-strong);border-radius:8px;background:var(--mz-bg);color:var(--mz-fg);font:inherit;font-size:12px;font-weight:550;cursor:pointer}
       .mz-file::file-selector-button:hover{background:var(--mz-bg2)}
@@ -717,6 +720,14 @@ window.__ModuleLoader__.load({
 
     function PalaceTab({ notify, onOpenProject }) {
       const [graph, setGraph] = useState(null)
+      const panel = useRef(null)
+      const [space, setSpace] = useState(0)
+      useEffect(() => {
+        if (!panel.current || typeof ResizeObserver === 'undefined') return
+        const observer = new ResizeObserver(([entry]) => setSpace(entry.contentRect.width))
+        observer.observe(panel.current)
+        return () => observer.disconnect()
+      }, [Boolean(graph?.nodes.length)])
       const [error, setError] = useState('')
       const [selectedEdge, setSelectedEdge] = useState(null)
       const [tunnel, setTunnel] = useState(null)
@@ -741,18 +752,19 @@ window.__ModuleLoader__.load({
       }
       const layout = useMemo(() => {
         const nodes = graph?.nodes || []
-        const width = 680
-        const height = 420
+        // The chord between neighbours must fit two 46px radii and a 12px gap.
+        const radius = nodes.length <= 1 ? 0 : 52 / Math.sin(Math.PI / nodes.length)
+        const width = Math.ceil(2 * radius + 116)
+        const height = width
         const cx = width / 2
         const cy = height / 2
-        const radius = nodes.length <= 1 ? 0 : Math.min(width, height) * 0.31
         const positions = nodes.map((node, index) => {
           const angle = nodes.length <= 1 ? 0 : (Math.PI * 2 * index) / nodes.length - Math.PI / 2
           return { ...node, x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius }
         })
         const byName = new Map(positions.map(node => [node.name, node]))
         const maxCount = Math.max(1, ...positions.map(node => node.memoryCount))
-        const nodeRadius = count => Math.min(46, 20 + (Math.log2(count + 1) / Math.log2(maxCount + 1)) * 22)
+        const nodeRadius = count => 40 + (Math.log2(count + 1) / Math.log2(maxCount + 1)) * 6
         const edges = (graph?.edges || []).map(edge => {
           const a = byName.get(edge.projectA)
           const b = byName.get(edge.projectB)
@@ -771,15 +783,20 @@ window.__ModuleLoader__.load({
             width: 1 + Math.min(5, Math.log2(edge.strength + 1)),
           }
         }).filter(Boolean)
-        return { width, height, positions, edges, byName, nodeRadius }
+        return { width, height, positions, edges, nodeRadius }
       }, [graph])
       const maxStrength = Math.max(1, ...layout.edges.map(edge => edge.strength))
       const hoveredNode = hover?.type === 'node' ? hover.name : null
+      const showRing = layout.edges.length > 0 && layout.width <= space
       return h(React.Fragment, null,
         h(Failure, { error, onRetry: load }),
         h(Card, { title: '宫殿图', actions: button('刷新', load) },
-          !graph ? h('p', { className: 'mz-hint' }, '加载中…') : graph.nodes.length === 0 ? h(Empty, null, '还没有项目房间。保存几条记忆后，项目会自动出现。') : h('div', null,
-            h('svg', { className: 'mz-svg', viewBox: `0 0 ${layout.width} ${layout.height}`, role: 'img', 'aria-label': `宫殿图：${graph.nodes.length} 个项目、${graph.edges.length} 条隧道` },
+          !graph ? h('p', { className: 'mz-hint' }, '加载中…') : graph.nodes.length === 0 ? h(Empty, null, '还没有项目房间。保存几条记忆后，项目会自动出现。') : h('div', { ref: panel },
+            !showRing ? h('div', { className: 'mz-rooms' }, graph.nodes.map(node =>
+              h('button', { type: 'button', className: 'mz-room', key: node.name,
+                title: node.topics?.join(' · '), onClick: () => onOpenProject(node.name) },
+                h('strong', null, node.name), h('span', null, `${node.memoryCount} 条记忆`)))) :
+            h('svg', { className: 'mz-ring', width: layout.width, height: layout.height, viewBox: `0 0 ${layout.width} ${layout.height}`, role: 'group', 'aria-label': `宫殿图：${graph.nodes.length} 个项目、${graph.edges.length} 条隧道` },
               layout.edges.map((edge, index) => h('path', {
                 key: `${edge.topic}-${index}`,
                 d: `M ${edge.x1} ${edge.y1} Q ${edge.cx} ${edge.cy} ${edge.x2} ${edge.y2}`,
@@ -807,15 +824,14 @@ window.__ModuleLoader__.load({
                 stroke: 'var(--mz-chart)',
                 strokeWidth: hoveredNode === node.name ? 3 : 1.5,
               }),
-              h('text', { x: node.x, y: node.y + 4, textAnchor: 'middle', fontSize: 12, fill: 'var(--dsw-alias-label-primary)' }, node.name.slice(0, 14)),
-              h('text', { x: node.x, y: node.y + layout.nodeRadius(node.memoryCount) + 16, textAnchor: 'middle', fontSize: 11, fill: 'var(--dsw-alias-label-tertiary)' }, `${node.memoryCount} 条`))),
-              hoveredNode ? (() => {
-                const node = layout.byName.get(hoveredNode)
-                if (!node?.topics?.length) return null
-                return h('text', { x: node.x, y: node.y - layout.nodeRadius(node.memoryCount) - 10, textAnchor: 'middle', fontSize: 11, fill: 'var(--dsw-alias-label-secondary)' }, node.topics.slice(0, 3).join(' · '))
-              })() : null),
+              h('title', null, [node.name, ...(node.topics || [])].join(' · ')),
+              h('text', { x: node.x, y: node.y - 4, textAnchor: 'middle', fontSize: 12, fill: 'var(--dsw-alias-label-primary)' },
+                Array.from(node.name).length > 5 ? Array.from(node.name).slice(0, 4).join('') + '…' : node.name),
+              h('text', { x: node.x, y: node.y + 15, textAnchor: 'middle', fontSize: 11, fill: 'var(--dsw-alias-label-secondary)' }, `${node.memoryCount} 条`)))),
             graph.nodes.length === 1 ? h('div', { className: 'mz-alert warn' }, '目前只有一个项目，且没有共享话题。再保存一个项目或让两个项目共享话题后会出现隧道。') : null,
-            h('p', { className: 'mz-hint' }, `点击项目节点查看该项目记忆；点击彩色线查看隧道两侧的记忆。线宽表示共享话题的记忆总量（最大 ${maxStrength}）。`))),
+            h('p', { className: 'mz-hint' }, showRing
+              ? `点击房间查看记忆，点击连线查看共享话题。线宽表示共享话题的记忆总量（最大 ${maxStrength}）。`
+              : '点击房间查看记忆。' + (layout.edges.length ? '下方的隧道列表可以查看共享话题。' : '')))),
         selectedEdge ? h(Card, { title: `隧道：${selectedEdge.projectA} ↔ ${selectedEdge.projectB} · ${selectedEdge.topic}`, actions: button('关闭', () => { setSelectedEdge(null); setTunnel(null) }) },
           busy ? h('p', { className: 'mz-hint' }, '加载隧道记忆…') : tunnel && tunnel.length > 0 ? tunnel.map(item => h('div', { key: item.id, className: 'mz-rec' },
             h('div', { className: 'mz-meta' }, h(Badge, null, item.project), h(Badge, null, item.topic), h('span', null, fmtTime(item.timestamp))),
