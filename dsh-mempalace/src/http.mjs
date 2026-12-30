@@ -88,8 +88,9 @@ function requireJson(req, fail) {
  * Register the management HTTP API.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  * @param {import('./service.mjs').MempalaceService} service
+ * @param {string} [storageKey] Private home binding supplied by the unified plugin.
  */
-export function registerMempalaceHttp(ctx, service) {
+export function registerMempalaceHttp(ctx, service, storageKey) {
   return ctx.webServer.register({
     kind: 'prefix',
     path: prefix,
@@ -122,8 +123,15 @@ export function registerMempalaceHttp(ctx, service) {
         if (route === '/recent-memory' && req.method === 'GET') {
           return send(res, 200, { ok: true, ...await service.recentMemoryPreview({ project: string(query.get('project')) || null }) })
         }
+        if (storageKey && route === '/entry' && req.method === 'GET') {
+          const entry = await service.entryById(query.get('id'), { subject: storageKey })
+          return send(res, 200, { ok: true, entry })
+        }
         if (route === '/memories' && req.method === 'GET') {
+          const since = query.get('since')
+          if (since && !Number.isFinite(Date.parse(since))) return fail(400, 'INVALID_DATE', '起始日期无效')
           const listed = await service.listMemories({
+            ...(since ? { since: new Date(since).toISOString() } : {}),
             project: string(query.get('project')) || undefined,
             topic: string(query.get('topic')) || undefined,
             source: string(query.get('source')) || undefined,

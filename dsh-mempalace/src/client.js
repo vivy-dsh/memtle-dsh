@@ -866,7 +866,7 @@ window.__ModuleLoader__.load({
               h('p', { className: 'mz-text' }, entry.text)))))
     }
 
-    function SettingsTab({ snapshot, refreshStatus, notify }) {
+    function SettingsTab({ snapshot, refreshStatus, notify, section = 'all' }) {
       const [config, setConfig] = useState(null)
       // The whole `/config` response. Named `settingsFeed` rather than `diagnostics` because
       // that name once made a reader (me) take `X.paths` for a snapshot field, and "fix" code
@@ -964,6 +964,7 @@ window.__ModuleLoader__.load({
       const toggle = key => h('input', { type: 'checkbox', checked: Boolean(config[key]), onChange: event => setConfig({ ...config, [key]: event.target.checked }) })
       return h(React.Fragment, null,
         h(Failure, { error, onRetry: load }),
+        section !== 'data' && h(React.Fragment, null,
         h(Card, { title: '行为设置' },
           h('div', { className: 'mz-row' },
             h('label', { className: 'mz-check' }, toggle('topicInferenceEnabled'), '本地话题推断'),
@@ -1082,8 +1083,10 @@ window.__ModuleLoader__.load({
           settingsFeed?.paths ? h('div', { className: 'mz-hint mz-col' },
             h('span', null, `状态目录：${settingsFeed.paths.stateDir}`),
             h('span', null, `数据库：${settingsFeed.paths.dbPath}`)) : null,
-          settingsFeed?.diagnostics ? h('pre', { className: 'mz-pre' }, JSON.stringify(settingsFeed.diagnostics, null, 2)) : h('p', { className: 'mz-hint' }, '未找到 setup 诊断文件；运行 npm run setup:mempalace 后重启服务。'),
+          settingsFeed?.diagnostics ? h('pre', { className: 'mz-pre' }, JSON.stringify(settingsFeed.diagnostics, null, 2)) : section === 'all' && h('p', { className: 'mz-hint' }, '未找到 setup 诊断文件；运行 npm run setup:mempalace 后重启服务。'),
           h('p', { className: 'mz-hint' }, '模型首次使用时会下载到缓存目录；中国网络可使用 https://hf-mirror.com。本插件不再记录对话；新个人记忆由 ActMem 写入，历史归档仍可检索。')),
+        ),
+        section !== 'model' && h(React.Fragment, null,
         h(Card, { title: '导入 / 导出' },
           h('div', { className: 'mz-row' },
             h('input', { ref: fileRef, type: 'file', className: 'mz-file', accept: 'application/json,.json', 'aria-label': '选择导入文件', onChange: event => { void importFile(event.target.files?.[0]) } }),
@@ -1120,7 +1123,7 @@ window.__ModuleLoader__.load({
         snapshot?.store?.migration_backup
           ? h('p', { className: 'mz-hint' }, `迁移前快照：${snapshot.store.migration_backup}（升级时自动生成；恢复时用它覆盖 mempalace/memories.db）`)
           : null,
-          h('p', { className: 'mz-hint' }, '导入前会自动备份一次；备份是数据库快照，需要恢复时停服后用它覆盖 mempalace/memories.db。'))
+          h('p', { className: 'mz-hint' }, '导入前会自动备份一次；备份是数据库快照，需要恢复时停服后用它覆盖 mempalace/memories.db。')))
     }
 
 
@@ -1246,6 +1249,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
+      views: { css: MZ_CSS, request, OverviewTab, PalaceTab, KnowledgeTab, DiaryTab, SettingsTab, Toast },
       inject: ['slots', 'layout'],
       apply(ctx) {
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'mempalace', inject: () => ({}) }, MempalacePanel))

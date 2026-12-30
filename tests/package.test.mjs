@@ -31,21 +31,39 @@ test('standalone storage reopens and rejects a public DIVA binding', async () =>
   } finally { reopened.close() }
 })
 
-test('one browser module mounts the card panel, palace and turn tail', () => {
+test('one memory panel opens on short-term and keeps the turn tail', () => {
   const modules = []
   const slots = []
+  let Panel
   const window = { __ModuleLoader__: { load: m => modules.push(m) } }
   runInNewContext(readFileSync(new URL('../client.js', import.meta.url), 'utf8'), { window })
   assert.deepEqual(modules.map(m => m.id), ['dsh-memtle'])
   const plugin = modules[0].factory(id => {
     assert.equal(id, 'react')
-    return {}
+    return {
+      createElement: (type, props, ...children) => ({ type, props, children }),
+      useRef: current => ({ current }), useState: v => [typeof v === 'function' ? v() : v, () => {}],
+      useMemo: fn => fn(), useCallback: fn => fn, useEffect: () => {},
+    }
   })
   plugin.apply({ slots: {
     inject: (_, register) => register(),
-    register: slot => slots.push(slot.key ?? slot.id),
+    register(slot, component) {
+      if (slot.name === 'main') Panel = component
+      slots.push(slot.key ?? slot.id)
+    },
   } })
-  assert.deepEqual(slots.sort(), ['actmem-card', 'memory', 'memory', 'mempalace', 'mempalace'])
+  assert.deepEqual(slots.sort(), ['actmem-card', 'memory', 'memory'])
+  const tabs = []
+  function visit(node) {
+    if (Array.isArray(node)) return node.forEach(visit)
+    if (!node || typeof node !== 'object') return
+    if (node.props?.role === 'tab') tabs.push([node.children.flat().find(t => typeof t === 'string'), node.props['aria-selected']])
+    if (typeof node.type === 'function') visit(node.type(node.props ?? {}))
+    else visit(node.children)
+  }
+  visit(Panel({}))
+  assert.deepEqual(tabs, [['短期记忆', true], ['长期记忆', false]])
 })
 
 test('a clean home needs no user identity, survives restart and never switches stores', () => {
@@ -89,6 +107,8 @@ test('committed card triggers delivery and cold vectors catch up without a maint
     await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(memory.archiveOutStatus().receipts, 1)
   assert.equal(palace.store.countAll(), 1)
+  assert.equal(await palace.entryById('cd67', { subject: 'different-home' }), null)
+  assert((await palace.entryById('cd67', { subject: subject() })).content.includes(text))
   assert(palace.archiveWarmup)
   gate.resolve()
   await palace.archiveWarmup

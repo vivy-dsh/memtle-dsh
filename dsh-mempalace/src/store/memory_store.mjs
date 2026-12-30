@@ -1451,6 +1451,7 @@ export class MemoryStore {
   listMemories(options = {}) {
     const conditions = []
     const params = []
+    if (options.since) { conditions.push('timestamp >= ?'); params.push(options.since) }
     if (options.project) { conditions.push('project = ?'); params.push(options.project) }
     if (options.topic) { conditions.push('topic = ?'); params.push(options.topic) }
     if (options.source) { conditions.push('source = ?'); params.push(options.source) }

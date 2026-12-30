@@ -107,7 +107,7 @@ export function mountPalace(ctx, pluginConfig = {}, storageKey, home = process.e
     if (event.type === 'working-directory/change') service.updateCwd(session, event.data?.cwd)
   })
 
-  const disposeHttp = registerMempalaceHttp(ctx, service)
+  const disposeHttp = registerMempalaceHttp(ctx, service, storageKey)
   const disposeInternal = registerMempalaceInternal(ctx, home, service)
 
   ctx.inject(['tools'], child => {

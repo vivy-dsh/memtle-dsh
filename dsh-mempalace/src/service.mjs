@@ -221,8 +221,8 @@ export class MempalaceService {
    * @param entryId - 4–12 位编号，允许带 `#`。
    * @returns `{ entry_id, archive_id, project, topic, timestamp, content }` 或 null。
    */
-  async entryById(entryId) {
-    return this.#withStore(store => store.entryById(entryId))
+  async entryById(entryId, options) {
+    return this.#withStore(store => store.entryById(entryId, options))
   }
 
   /**

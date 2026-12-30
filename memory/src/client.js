@@ -159,6 +159,7 @@ window.__ModuleLoader__.load({
     const hasTag = (record, tag) => Array.isArray(record?.tags) && record.tags.includes(tag)
     function listMatches(record, view) {
       if (!record) return false
+      if (view.room && record.room !== view.room) return false
       if (view.platform !== 'all' && String(record.platform ?? '') !== view.platform) return false
       if (view.clarity !== 'all' && String(record.clarity ?? '') !== view.clarity) return false
       if (view.status === 'active' && record.retiredAt) return false
@@ -205,7 +206,7 @@ window.__ModuleLoader__.load({
       }
       return { platforms, clarity, retired }
     }
-    function MemoryPanel() {
+    function MemoryPanel({ Unified } = {}) {
       const [snapshot, setSnapshot] = useState(null)
       const [text, setText] = useState('')
       const [importance, setImportance] = useState(70)
@@ -244,7 +245,7 @@ window.__ModuleLoader__.load({
       const loadProposals = useCallback(async () => {
         try { setPinnedProposals(await request('/actmem/proposals')) } catch (e) { setPinnedProposals({ proposals: [], total: 0, pinnedCount: 0, error: e.message }) }
       }, [])
-      useEffect(() => { if (activeTab === 'card') void loadProposals() }, [activeTab, loadProposals])
+      useEffect(() => { if (Unified || activeTab === 'card') void loadProposals() }, [activeTab, loadProposals])
       async function decidePin(id, decision) {
         setBusy(true)
         try {
@@ -264,7 +265,7 @@ window.__ModuleLoader__.load({
       }, [activeTab])
       async function act(body) {
         const confirmations = {
-          forget: '确定遗忘这条记忆？当前记忆卡会先备份。',
+          forget: '确定遗忘这条短期记忆？操作前会备份记忆卡，已有的长期归档和备份会保留。',
           'merge-memories': `将选中的 ${body.ids?.length || 0} 条记忆合并为一个事件？原记录会从衰减卡移除，全量归档保留。`,
           'set-first-meet': '将选中的记忆设为初次互动？多条记录会合并，全量归档保留。',
           'clear-first-meet': '取消手动指定的初次互动？取消后这个位置为空。',
@@ -277,7 +278,9 @@ window.__ModuleLoader__.load({
           if (['merge-memories', 'set-first-meet', 'maintain', 'compact'].includes(body.action)) setSelected([])
           else if (body.action === 'forget') setSelected(current => current.filter(id => id !== body.id))
           await refresh()
+          if (Unified) await loadProposals()
           setNotice(body.action === 'merge-memories' ? `已合并 ${result.merged ?? body.ids.length} 条记忆` : body.action === 'compact' ? `已压缩，调整 ${result.steps ?? 0} 次` : body.action === 'maintain' ? (result.disabled ? '记忆已关闭，未进行整理' : result.changed ? '记忆整理完成，内容已更新' : '记忆整理完成，无需更改') : '记忆已更新')
+          return true
         } catch (e) { setError(e.message) } finally { setBusy(false) }
       }
       async function restore(name) {
@@ -288,6 +291,7 @@ window.__ModuleLoader__.load({
           setSelected([]); setMemoryPage(0); setSnapshot(null); setCardPreview(null)
           setNotice('记忆卡已恢复')
           setRestoreNeedsRefresh(!await refresh())
+          if (Unified) await loadProposals()
         } catch (e) { if (e.code === 'MEMORY_RESTORE_PENDING') { setSelected([]); setMemoryPage(0); setSnapshot(null); setCardPreview(null); setRestoreNeedsRefresh(true); setNotice('记忆卡已替换，后续处理尚未完成') }; setError(e.message) } finally { setBusy(false) }
       }
       async function settings(changes) {
@@ -373,6 +377,17 @@ window.__ModuleLoader__.load({
         snapshot ? h('span', { key: 'records', className: 'mp-dot' }, `${archivedCount} 条记忆`) : null,
         restoreNeedsRefresh || error ? h('span', { key: 'attention', className: 'mp-dot bad' }, restoreNeedsRefresh ? '待恢复输出' : '需要处理') : null,
       ]
+      const queueCard = () => card('归档出站', [
+            snapshot?.archiveOut
+              ? grid([
+                ['待投递', snapshot.archiveOut.pending],
+                ['冲突', snapshot.archiveOut.conflicts],
+                ['已确认', snapshot.archiveOut.receipts],
+                ['无效', snapshot.archiveOut.invalid],
+              ].map(([label, value]) => stat(label, value ?? 0, '条')))
+              : h('p', { className: 'mp-hint' }, '尚未启用归档出站。'),
+            snapshot?.archiveOut?.lastError?.message ? h('p', { role: 'alert', className: 'mp-hint' }, `最近错误：${snapshot.archiveOut.lastError.message}`) : null,
+          ], { key: 'archive-out' })
       const overview = () => {
         // 用服务端的 `recent`（按时间倒序）；`records` 是按置顶/重要度排的，不能拿来当「最近」。
         const recent = snapshot?.recent?.length ? snapshot.recent : listSort(cardRecords, { sort: 'newest' }).slice(0, 5)
@@ -390,17 +405,7 @@ window.__ModuleLoader__.load({
             ]) : null,
             h('p', { className: 'mp-hint' }, firstMetLabel),
           ], { key: 'status' }),
-          card('归档出站', [
-            snapshot?.archiveOut
-              ? grid([
-                ['待投递', snapshot.archiveOut.pending],
-                ['冲突', snapshot.archiveOut.conflicts],
-                ['已确认', snapshot.archiveOut.receipts],
-                ['无效', snapshot.archiveOut.invalid],
-              ].map(([label, value]) => stat(label, value ?? 0, '条')))
-              : h('p', { className: 'mp-hint' }, '尚未启用归档出站。'),
-            snapshot?.archiveOut?.lastError?.message ? h('p', { role: 'alert', className: 'mp-hint' }, `最近错误：${snapshot.archiveOut.lastError.message}`) : null,
-          ], { key: 'archive-out' }),
+          queueCard(),
           card('最近记忆', [
             recent.length ? recent.map(record => h('div', { key: record.id, className: 'mp-rec' },
               h('strong', null, record.title || record.text),
@@ -467,9 +472,7 @@ window.__ModuleLoader__.load({
               onClick: () => setListView(current => ({ ...current, expanded: expanded ? '' : record.id })),
             }, expanded ? '收起' : '展开全文') : null))
       }
-      const memoryListCard = () => card('记忆列表', [
-        h('div', { className: 'mp-list-tools', ref: listRef },
-          field('关键词', h('input', { 'aria-label': '搜索记忆', value: listView.q, placeholder: '标题、正文、房间或编号…', onChange: e => changeList({ q: e.target.value }) })),
+      const advancedFilters = () => [
           field('排序', h('select', { 'aria-label': '排序方式', value: listView.sort, onChange: e => changeList({ sort: e.target.value }) },
             ...LIST_SORTS.map(([id, label]) => h('option', { key: id, value: id }, label)))),
           field('平台', h('select', { 'aria-label': '平台筛选', value: listView.platform, onChange: e => changeList({ platform: e.target.value }) },
@@ -490,7 +493,12 @@ window.__ModuleLoader__.load({
             h('option', { value: 'all' }, '全部标记'),
             ...LIST_FLAGS.map(([id, label]) => h('option', { key: id, value: id }, label)))),
           field('每页', h('select', { 'aria-label': '每页条数', value: String(listView.pageSize), onChange: e => changeList({ pageSize: Number(e.target.value) }) },
-            ...LIST_PAGE_SIZES.map(size => h('option', { key: size, value: String(size) }, `${size} 条`))))),
+            ...LIST_PAGE_SIZES.map(size => h('option', { key: size, value: String(size) }, `${size} 条`)))),
+      ]
+      const memoryListCard = () => card('记忆列表', [
+        h('div', { className: 'mp-list-tools', ref: listRef },
+          field('关键词', h('input', { 'aria-label': '搜索记忆', value: listView.q, placeholder: '标题、正文、房间或编号…', onChange: e => changeList({ q: e.target.value }) })),
+          ...advancedFilters()),
         h('div', { className: 'mp-list-status' },
           h('p', { className: 'mp-hint' }, listFiltered
             ? `筛选后 ${filteredRecords.length} 条 · 共 ${cardRecords.length} 条`
@@ -513,9 +521,7 @@ window.__ModuleLoader__.load({
             button('下一页', () => { setMemoryPage(currentMemoryPage + 1); listRef.current?.scrollIntoView?.({ block: 'start' }) }, { disabled: busy || currentMemoryPage + 1 >= memoryPages }),
           ])) : null,
       ], { key: 'list', note: '按时间排序；筛选与排序只影响这个列表的显示，不改动卡里的记忆。' })
-      const cardTab = () => [
-        memoryListCard(),
-        card('批量操作', [
+      const batchCard = () => card('批量操作', [
           h('p', null, firstMetLabel),
           h('p', null, `已选择 ${selected.length} 条；初次互动只能选择管理员相关的记忆${selectedHasNonOwner ? '（当前包含其他记忆）' : ''}${selectedHasFirstMet ? '；初次互动记录不能直接合并' : ''}`),
           h('p', { className: 'mp-hint' }, '每次合并最多 50 条，标记初次互动最多 20 条；这个位置不会自动产生，只能手动指定。'),
@@ -528,8 +534,8 @@ window.__ModuleLoader__.load({
             button('标记初次互动', () => act({ action: 'set-first-meet', ids: selected }), { disabled: busy || !selected.length || selected.length > 20 || selectedHasNonOwner }),
             button('清除初次互动', () => act({ action: 'clear-first-meet' }), { kind: 'danger' }),
           ]),
-        ], { key: 'batch' }),
-        card('记录一条记忆', [
+        ], { key: 'batch' })
+      const addCard = () => card('记录一条记忆', [
           h('textarea', { value: text, onChange: e => setText(e.target.value), placeholder: '写下一条记忆', 'aria-label': '记忆内容' }),
           grid([
             field('重要度', h('input', { 'aria-label': '记忆重要度', type: 'number', min: 1, max: 100, value: importance, onChange: e => setImportance(Number(e.target.value)) })),
@@ -541,8 +547,8 @@ window.__ModuleLoader__.load({
             button('整理记忆', () => act({ action: 'maintain' })),
             button('压缩记忆', () => act({ action: 'compact' })),
           ]),
-        ], { key: 'add' }),
-        card('常驻提案', [
+        ], { key: 'add' })
+      const pinsCard = () => card('常驻提案', [
           h('p', null, pinnedProposals
             ? `待批 ${pinnedProposals.total ?? 0} 条 · 已常驻 ${pinnedProposals.pinnedCount ?? 0}/5`
             : '正在读取…'),
@@ -562,8 +568,8 @@ window.__ModuleLoader__.load({
               button('批准常驻', () => decidePin(item.id, 'approved'), { kind: 'primary', disabled: busy || (pinnedProposals.pinnedCount ?? 0) >= 5 }),
               button('拒绝', () => decidePin(item.id, 'rejected'), { disabled: busy }),
             ]))),
-        ], { key: 'pins' }),
-        card('卡片现状', [
+        ], { key: 'pins' })
+      const statusCard = () => card('卡片现状', [
           h('p', null, '日常提示词使用衰减记忆卡，按平台和设置筛选。'),
           h('div', { className: 'mp-stats' },
             stat('记录', cardRecords.length, '条'),
@@ -575,8 +581,8 @@ window.__ModuleLoader__.load({
           snapshot?.status && Math.max(Number(snapshot.status.level) || 0, Number(snapshot.status.alertLevel) || 0) > (Number(snapshot.status.acknowledgedLevel) || 0) ? actions([button('确认容量提醒', () => act({ action: 'ack', level: Math.max(Number(snapshot.status.level) || 0, Number(snapshot.status.alertLevel) || 0) }), { kind: 'primary' })]) : null,
           actions([button('查看记忆卡原文', async () => { setBusy(true); try { setCardPreview(await request('/card/preview')); setError('') } catch (e) { setError(e.message) } finally { setBusy(false) } })]),
           cardPreview ? h('div', null, cardPreview.truncated ? h('p', { className: 'mp-hint' }, '仅显示前 200 KB。') : null, pre(cardPreview.text || '（暂无记忆卡）')) : null,
-        ], { key: 'card' }),
-      ]
+        ], { key: 'card' })
+      const cardTab = () => [memoryListCard(), batchCard(), addCard(), pinsCard(), statusCard()]
       const numericSettings = snapshot ? [
         ['maxChars', '衰减卡字数上限', 0], ['warnChars', '容量警告字数', 0],
         ['maxRecords', '衰减卡记录上限', 100, 2000], ['minOwnerImportance', '管理员记忆保护阈值', 50, 100],
@@ -601,7 +607,11 @@ window.__ModuleLoader__.load({
             },
           }))
       }) : null
-      const settingsTab = () => [
+      const backupCard = () => card('备份', [
+          h('p', null, '恢复备份前会先保存当前记忆卡；备份之后已处理的事件不会自动重放。'),
+          backups.length ? backups.map(name => h('div', { key: name, className: 'mp-item-row' }, h('span', null, name.startsWith('memory-card-legacy-unattributed-') ? `旧版备份（来源未标注）：${name}` : name), button('恢复', () => restore(name), { kind: 'danger' }))) : empty('暂无备份'),
+        ], { key: 'backups' })
+      const settingsTab = (includeBackup = true) => [
         card('记忆设置', [
           h('label', { className: 'mp-check' }, h('input', { type: 'checkbox', disabled: busy || !snapshot, checked: snapshot?.config?.enabled === true, onChange: e => settings({ enabled: e.target.checked }) }), '启用记忆'),
         ], { key: 'settings' }),
@@ -611,11 +621,20 @@ window.__ModuleLoader__.load({
           grid(numericSettings),
           h('label', { className: 'mp-check' }, h('input', { type: 'checkbox', disabled: busy, checked: snapshot.config.autoCompact === true, onChange: e => settings({ autoCompact: e.target.checked }) }), '满 100% 自动压缩'),
         ], { key: 'limits' }) : card('容量、遗忘与注入规则', [empty('记忆卡不可读，暂时无法调整设置。')], { key: 'limits' }),
-        card('备份', [
-          h('p', null, '恢复备份前会先保存当前记忆卡；备份之后已处理的事件不会自动重放。'),
-          backups.length ? backups.map(name => h('div', { key: name, className: 'mp-item-row' }, h('span', null, name.startsWith('memory-card-legacy-unattributed-') ? `旧版备份（来源未标注）：${name}` : name), button('恢复', () => restore(name), { kind: 'danger' }))) : empty('暂无备份'),
-        ], { key: 'backups' }),
+        ...(includeBackup ? [backupCard()] : []),
       ]
+      if (Unified) return h(Unified, {
+        css: MEMORY_CSS, snapshot, busy, act, error, notice, restoreNeedsRefresh,
+        refresh: async () => {
+          if (await refresh()) setRestoreNeedsRefresh(false)
+          await loadProposals()
+        },
+        cardRecords, filteredRecords, listView, changeList, resetList, listFiltered, advancedFilters,
+        toggleExpanded: id => setListView(current => ({ ...current, expanded: current.expanded === id ? '' : id })),
+        memoryPage, setMemoryPage, selected, setSelected, hiddenSelected, batchCard, pinnedProposals,
+        text, setText, importance, setImportance, scope, setScope, fmtStamp, clarityLabels, platformLabel,
+        shortSettings: () => [...settingsTab(false), pinsCard()], statusCard, backupCard, queueCard,
+      })
       return h('main', { className: 'memory-panel' },
         h('style', null, MEMORY_CSS),
         h('header', { className: 'mp-head' },
@@ -635,9 +654,11 @@ window.__ModuleLoader__.load({
         notice ? h('div', { className: 'mp-toast', role: 'status' }, notice) : null)
     }
     function Icon({ size = 20 }) { return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, 'aria-hidden': true }, h('path', { d: 'M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h5' })) }
-    return { inject: ['slots'], apply(ctx) {
-      ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'memory', inject: () => ({}) }, MemoryPanel))
-      ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'memory', order: 12, label: () => 'memtle记忆管理' }, Icon))
-    } }
+    function mount(ctx, Unified) {
+      const Panel = Unified ? () => h(MemoryPanel, { Unified }) : MemoryPanel
+      ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'memory', inject: () => ({}) }, Panel))
+      ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'memory', order: 12, label: () => Unified ? 'Memtle 记忆管理' : 'memtle记忆管理' }, Icon))
+    }
+    return { inject: ['slots'], mount, apply(ctx) { mount(ctx) } }
   },
 })

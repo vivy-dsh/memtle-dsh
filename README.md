@@ -34,13 +34,17 @@ cd memtle-workspace
 npx --yes @deepseek-ai/dsh@0.4.0-rc.2 web --host 127.0.0.1 --port 0
 ```
 
-DSH 会选择空闲端口并打开本机页面。请保管好终端中的登录链接。左栏可找到 **memtle记忆管理** 和 **记忆宫殿**。新主目录中记忆为空，`profiles/web/package.json` 的 bundles 只有 DSH 自带的 `@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app` 和 `dsh-memtle`。
+DSH 会选择空闲端口并打开本机页面。请保管好终端中的登录链接。左栏打开 **Memtle 记忆管理**，默认显示短期记忆。新主目录中记忆为空，`profiles/web/package.json` 的 bundles 只有 DSH 自带的 `@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app` 和 `dsh-memtle`。
+
+- **短期记忆**按时间浏览卡片，常驻项单独列在顶部。可以搜索、筛选、手动添加或批量整理。带编号的卡片可点「查看原文」，关闭详情会保留筛选与滚动位置。遗忘卡片会保留已有的长期归档和备份。
+- **长期记忆**集中提供原记忆宫殿的档案、房间、知识图谱和日记。档案支持原文和语义检索。按原文浏览时还可以选择来源、时间和排序。档案计数包含分块。
+- **设置**中可调整短期衰减、审批常驻、配置长期模型和索引。导入、导出与备份在「数据管理」，归档队列和数据库状态在「运行状态」。
 
 已有 DSH 的用户可先停止目标 Web profile，用原来的 CLI 和 `DSH_HOME` 注册源码目录。不要把统一插件与三个拆分入口装在同一 profile 里。SQLite 需要原生扩展，缺少预编译包时要准备 node-gyp 编译环境。保留安装脚本，`npm ci` 会通过 `prepare` 生成 `client.js`。
 
 ## 第一次使用
 
-- **不接对话模型**也能管理记忆卡、导入和检索本地归档。在记忆宫殿可备份、导出和导入。普通手工卡片与附带原文的归档是两类数据。
+- **不接对话模型**也能管理记忆卡、导入和检索本地归档。普通手工卡片只写入短期记忆。带原文的卡片完成归档后，可以从短期记忆跳到对应的长期档案。
 - **要自动写卡**，先在 DSH 配置可用的对话模型。可以发送“请记住，北岬项目的验收暗号是琥珀渡口”，等该轮回顾写入，再开新会话问“请用 memory_search 查找北岬项目的验收暗号”。分诊会跳过寒暄等轮次。`/recap` 可手动触发回顾，`/recap last` 查看上次结果。
 - **要检索原文**，带原文的卡片写入后会异步归档，失败时由定时维护重试。Agent 可用 `memory_search` 搜索，也可用 `memory_browse` 按编号查找。最近五张卡只用于提名可见归档。
 - **本地向量检索**默认使用 `Xenova/all-MiniLM-L6-v2`，首次加载需要访问模型源。模型未就绪时可以用关键词检索。离线使用可将完整模型目录放在 `$DSH_HOME/mempalace/models/Xenova/all-MiniLM-L6-v2/`，包含配置、tokenizer 和 `onnx/model.onnx`。也可在 `$DSH_HOME/mempalace/config.json` 设置 `modelCacheDir` 指向包含 `Xenova` 的目录。

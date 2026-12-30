@@ -94,6 +94,16 @@ async function check(stage) {
     }
     console.log(stage, '+ archive read', Date.now() - start, 'ms')
     const palace = '/dsh-mempalace/api/'
+    const entry = palace + 'entry?id=ab12'
+    const denied = await fetch(origin + entry, { redirect: 'manual' })
+    assert([401, 403].includes(denied.status))
+    await denied.body?.cancel()
+    assert((await api(entry)).entry.content.includes(text))
+    assert.equal((await api(palace + 'entry?id=de45')).entry, null)
+    assert.equal((await api(palace + 'entry?id=ab12%25')).entry, null)
+    assert.equal((await api(palace + 'memories?since=invalid', undefined, 400)).code, 'INVALID_DATE')
+    assert.equal((await api(palace + 'memories?since=2000-01-01T00:00:00.000Z')).total, 1)
+    assert.equal((await api(palace + 'memories?since=2099-01-01T00:00:00.000Z')).total, 0)
     const exported = await api(palace + 'export')
     assert.equal(exported.memories.length, 1)
     assert(exported.memories[0].content.includes(text))
@@ -116,6 +126,7 @@ async function check(stage) {
       const before = new Set(await backups())
       assert((await api(card, { action: 'forget', id: item.id })).ok)
       assert.equal((await api(card)).records.length, 0)
+      assert((await api(entry)).entry.content.includes(text))
       const name = (await backups()).find(file => !before.has(file))
       assert(name, 'Missing backup before forget')
       assert((await api('/dsh-memory/api/restore', { name })).ok)
