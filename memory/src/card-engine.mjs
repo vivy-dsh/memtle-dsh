@@ -758,10 +758,13 @@ export function mergeMemories(card, ids, { title = '', pinned = true, now = Date
   const firstAt = Math.min(...selected.map((record) => timeOf(record.createdAt, now)));
   const lastAt = Math.max(...selected.map((record) => timeOf(record.lastSeenAt, record.createdAt)));
   const allOwner = selected.every((record) => asArray(record.tags).includes('owner'));
-  const anyQq = selected.some((record) => record.scope === 'qq' || record.platform === 'qq');
+  // A public source must not widen the audience of a restricted record.
+  const restricted = ['local', 'pet', 'qq'].filter(kind =>
+    selected.some(record => record.scope === kind || record.platform === kind));
+  if (restricted.length > 1) return { ok: false, error: '本机、桌宠与 QQ 记忆的可见范围不同，请分别合并' };
   const allBili = selected.every((record) => record.scope === 'bili' || record.platform === 'bili');
-  const scope = anyQq ? 'qq' : (allBili ? 'bili' : 'shared');
-  const platform = anyQq ? 'qq' : (allBili ? 'bili' : 'shared');
+  const scope = restricted[0] ?? (allBili ? 'bili' : 'shared');
+  const platform = scope;
   const tags = new Set(['merged']);
   for (const record of selected) {
     for (const tag of asArray(record.tags)) {
