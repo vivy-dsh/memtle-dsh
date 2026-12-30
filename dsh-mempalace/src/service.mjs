@@ -80,7 +80,7 @@ export class MempalaceService {
     this.readyPromise = (async () => {
       const store = new MemoryStore({
         memoryDir: this.stateDir,
-        embed: text => this.embeddings.embedIfReady(text),
+        embed: (text, role) => this.embeddings.embedIfReady(text, role),
         space: this.embeddings.space,
         sensitive: text => isSensitiveText(text),
         chunkSize: this.config.chunkSize,

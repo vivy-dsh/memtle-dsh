@@ -150,7 +150,7 @@ export function registerMempalaceHttp(ctx, service, storageKey) {
           const searched = await service.search(string(body.query), {
             project: string(body.project) || null,
             topic: string(body.topic) || null,
-            n_results: Number(body.n_results) || undefined,
+            ...(body.nearby === true ? { nearby: true, n_results: 3 } : { n_results: Number(body.n_results) || undefined }),
           })
           return send(res, 200, { ok: true, ...searched })
         }

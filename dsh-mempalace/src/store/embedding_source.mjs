@@ -11,7 +11,7 @@
 
 import { CloudEmbeddingService } from './cloud_embedding.mjs'
 import { readEmbeddingSlot } from './capability_slot.mjs'
-import { EmbeddingService } from './embeddings.mjs'
+import { EmbeddingService, hasLocalE5Q8 } from './embeddings.mjs'
 import { normalizeSpaceDescriptor } from './spaces.mjs'
 
 /** @returns the local descriptor used when `embeddingSource` is `local`. */
@@ -19,7 +19,8 @@ export function localSpaceDescriptor(config) {
   return normalizeSpaceDescriptor({
     source: 'local',
     kind: '',
-    model: config.embeddingModel,
+    model: hasLocalE5Q8(config.embeddingModel, config.modelCacheDir)
+      ? config.embeddingModel + '-q8' : config.embeddingModel,
     dim: config.embeddingDim,
   })
 }
@@ -54,7 +55,7 @@ function createLocalSource({ config, logger }) {
     dim: space.dim,
     space,
     embed: text => service.embed(text),
-    embedIfReady: text => service.embedIfReady(text),
+    embedIfReady: (text, role) => service.embedIfReady(text, role),
     async warmModels() { return service.warmModels() },
     status() {
       const status = service.status()

@@ -1156,6 +1156,7 @@ export class MemoryStore {
     // Collapsing chunks removes rows, so fetch a wider candidate set than the page size —
     // otherwise a palace full of long memories would return fewer hits than asked for.
     const fetchLimit = Math.min(limit * CHUNK_FETCH_MULTIPLIER, this.searchMaxResults)
+    const nearby = options.nearby === true
     const evidence = evidenceRanking ? { query: text, excludeSensitive } : null
     // A literal miss normally falls through to embed(). Explicit offline reads
     // must never enter that branch, even when keyword fallback is disabled.
@@ -1180,14 +1181,18 @@ export class MemoryStore {
       }
     }
     let semantic = null
+    let unknownQuery = false
     try {
-      const vector = await this.embed(text)
+      const vector = await this.embed(text, 'query')
       if (vector instanceof Float32Array && vector.length === this.embeddingDim) {
-        semantic = this.#searchSemantic(vector, project, topic, evidence ? 20 : fetchLimit, evidence)
+        semantic = this.#searchSemantic(vector, project, topic, evidence ? 20 : fetchLimit, evidence, nearby)
       }
     } catch (error) {
-      this.lastEmbeddingError = error?.message ?? String(error)
+      unknownQuery = error?.code === 'MEMPALACE_QUERY_UNKNOWN'
+      if (!unknownQuery) this.lastEmbeddingError = error?.message ?? String(error)
     }
+
+    if (nearby) return { query: text, filters: { project, topic }, mode: 'nearby', results: collapseChunks(semantic || []) }
 
     // Model-facing evidence only. The panel retains its calibrated similarity floor.
     if (evidenceRanking && semantic?.length && this.ftsEnabled && options.hybrid !== false) {
@@ -1235,6 +1240,8 @@ export class MemoryStore {
     // regardless, so turning it off could not make a broken embedder visible.
     if (this.ftsEnabled && this.keywordsFallback) {
       return {
+        ...(unknownQuery ? { fallbackReason: 'unknown-query' } : {}),
+        ...(semantic?.length === 0 && !evidenceRanking ? { fallbackReason: 'no-vector-match' } : {}),
         query: text,
         filters: { project, topic },
         mode: 'keyword',
@@ -1243,20 +1250,21 @@ export class MemoryStore {
       }
     }
 
+    if (unknownQuery) throw new Error('当前模型无法识别查询文字，请换用支持该语言的模型或启用关键词回退')
     throw new Error(this.lastEmbeddingError
       ? `语义检索不可用（${this.lastEmbeddingError}），且${this.ftsEnabled ? '关键字回退已关闭' : '关键字索引未启用'}`
       : `语义检索不可用，且${this.ftsEnabled ? '关键字回退已关闭' : '关键字索引未启用'}`)
   }
 
-  #searchSemantic(vector, project, topic, limit, evidence) {
+  #searchSemantic(vector, project, topic, limit, evidence, nearby) {
     const hasFilters = Boolean(project || topic)
     const candidateLimit = !evidence && hasFilters ? Math.max(limit * 10, 50) : limit
     const conditions = []
     const params = []
-    if (evidence) {
+    if (evidence || nearby) {
       if (project) { conditions.push('project = ?'); params.push(project) }
       if (topic) { conditions.push('topic = ?'); params.push(topic) }
-      if (evidence.excludeSensitive) conditions.push('sensitive = 0')
+      if (nearby || evidence.excludeSensitive) conditions.push('sensitive = 0')
     }
     const eligible = conditions.length > 0
       ? ` AND rowid IN (SELECT rowid FROM memories WHERE ${conditions.join(' AND ')})`
@@ -1271,7 +1279,7 @@ export class MemoryStore {
     // off-topic query still returns its closest memory and the panel prints it as a
     // 64% match, which reads as evidence when it is only the shape of the distribution.
     const band = this.#vectorBand(vector, candidateLimit)
-    const admitted = evidence ? vecRows
+    const admitted = evidence || nearby ? vecRows
       : vecRows.filter(row => clearsVectorFloor(distanceToSimilarity(row.distance), band.floor))
     if (admitted.length === 0) return []
 

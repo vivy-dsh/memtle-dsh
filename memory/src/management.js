@@ -211,7 +211,7 @@ function createManagement(React, palace, css) {
         r.topic && h('span', null, r.topic), r.entry_id && h('span', null, '#' + r.entry_id),
         r.source && h('span', null, r.source === 'actmem-archive' ? '卡片归档' : r.source),
         Boolean(r.sensitive) && h('strong', { className: 'mz-badge warn' }, '敏感内容'),
-        mode !== 'keyword' && r.similarity > 0 && h('span', null, '相似度 ' + Math.round(r.similarity * 100) + '%')),
+        mode !== 'keyword' && mode !== 'nearby' && r.similarity > 0 && h('span', null, '相似度 ' + Math.round(r.similarity * 100) + '%')),
       h('p', { className: 'mt-text' }, r.content ?? r.text))
   }
 
@@ -220,6 +220,8 @@ function createManagement(React, palace, css) {
     const [data, setData] = useState(null)
     const [retry, setRetry] = useState(0)
     const semantic = f.mode === 'semantic'
+    const [nearbyFor, setNearbyFor] = useState(null)
+    const nearby = nearbyFor === f
     const limit = 20
     useEffect(() => {
       const ctrl = new AbortController()
@@ -231,13 +233,13 @@ function createManagement(React, palace, css) {
         if (f.days) params.set('since', new Date(Date.now() - Number(f.days) * 86400000).toISOString())
         try {
           const result = semantic
-            ? await palace.request('/search', { ...scope, query: f.q.trim(), n_results: limit }, ctrl.signal)
+            ? await palace.request('/search', { ...scope, query: f.q.trim(), n_results: limit, nearby }, ctrl.signal)
             : await palace.request('/memories?' + params, undefined, ctrl.signal)
           if (!ctrl.signal.aborted) setData(result)
         } catch (e) { if (!ctrl.signal.aborted) setData({ error: e.message }) }
       }, f.q ? 240 : 0)
       return () => { ctrl.abort(); clearTimeout(timer) }
-    }, [f, version, retry])
+    }, [f, version, retry, nearby])
     const pick = (label, key, values) => select(label, f[key], values, value => change({ ...f, page: 0, [key]: value }))
     const rows = data?.items || data?.results || []
     const fallback = semantic && data?.mode === 'keyword'
@@ -253,13 +255,17 @@ function createManagement(React, palace, css) {
         !semantic && pick('时间', 'days', [['', '全部时间'], ['7', '近 7 天'], ['30', '近 30 天'], ['90', '近 90 天']]),
         !semantic && pick('排序', 'sort', [['newest', '最新优先'], ['oldest', '最早优先'], ['importance', '重要度优先']]),
         filtered && button('重置', () => change(defaults), null, 'quiet')),
-      fallback && h('p', { className: 'mp-hint', role: 'status' }, '未获得语义匹配，已用关键词检索'),
+      fallback && h('p', { className: 'mp-hint', role: 'status' }, data.fallbackReason === 'unknown-query'
+        ? '当前模型无法识别这些文字，已用关键词检索。可在长期记忆设置中换用支持该语言的模型。'
+        : '未获得语义匹配，已用关键词检索'),
+      !nearby && !rows.length && data?.fallbackReason === 'no-vector-match' && button('查看相近记录', () => setNearbyFor(f)),
+      nearby && button('返回严格检索', () => setNearbyFor(null)),
       semantic && !f.q.trim() ? empty('按含义查找', '输入一句话，查找意思相近的长期记忆。', null, 'search')
         : !data ? loading('正在检索档案…') : data.error ? failure(data.error, () => setRetry(retry + 1))
           : !rows.length ? empty(filtered ? '没有匹配的档案' : '还没有长期记忆',
             filtered ? '试试其他关键词或筛选条件。' : '带原文的记忆归档后会出现在这里，也可以从设置中导入。', null, 'long')
             : h(React.Fragment, null,
-              !fallback && h('p', { className: 'mp-hint' }, semantic ? (data.mode === 'mixed' ? '语义和关键词匹配' : '语义匹配') : '共 ' + data.total + ' 条，含分块'),
+              !fallback && h('p', { className: 'mp-hint' }, nearby ? '相近记录仅供核对，未按匹配阈值筛选。' : semantic ? (data.mode === 'mixed' ? '语义和关键词匹配' : '语义匹配') : '共 ' + data.total + ' 条，含分块'),
               ...rows.map(row => archiveRow(row, fmtStamp, data.mode)),
               !semantic && pager(f.page, Math.ceil(data.total / limit), page => change({ ...f, page }))))
   }

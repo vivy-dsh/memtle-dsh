@@ -1,8 +1,16 @@
 import * as fs from 'node:fs'
+import { join } from 'node:path'
 import { normalizeTopicLabel } from './chunk.mjs'
 
 const RETRY_AFTER_MS = 5 * 60_000
 const DEFAULT_LOAD_TIMEOUT_MS = 60_000
+
+// Only use the local quantized variant when no legacy FP32 file is installed.
+export function hasLocalE5Q8(model, cacheDir) {
+  if (model !== 'Xenova/multilingual-e5-small' || !cacheDir) return false
+  const dir = join(cacheDir, model, 'onnx')
+  return fs.existsSync(join(dir, 'model_quantized.onnx')) && !fs.existsSync(join(dir, 'model.onnx'))
+}
 
 export class EmbeddingUnavailableError extends Error {
   constructor(message, hint) {
@@ -48,6 +56,7 @@ function withTimeout(promise, ms, message) {
 export class EmbeddingService {
   constructor({ modelName, topicModel, cacheDir, hfEndpoint = '', loadTimeoutMs = DEFAULT_LOAD_TIMEOUT_MS, createPipeline = null, logger = console } = {}) {
     this.modelName = modelName
+    this.e5Q8 = hasLocalE5Q8(modelName, cacheDir)
     this.topicModel = topicModel
     this.cacheDir = cacheDir
     this.hfEndpoint = hfEndpoint
@@ -107,7 +116,8 @@ export class EmbeddingService {
     this.embedLoading = true
     const promise = (async () => {
       try {
-        const embedder = await this.#pipeline('feature-extraction', this.modelName, { dtype: 'fp32' })
+        const embedder = await this.#pipeline('feature-extraction', this.modelName,
+          this.e5Q8 ? { dtype: 'q8', local_files_only: true } : { dtype: 'fp32' })
         this.embedder = embedder
         this.embedError = null
         this.embedRetryAt = 0
@@ -172,8 +182,17 @@ export class EmbeddingService {
     return this.#awaitLoad(promise, 'embedError', 'embedRetryAt', '嵌入模型加载')
   }
 
-  async #runEmbedder(embedder, text) {
-    const result = await embedder(text, { pooling: 'mean', normalize: true })
+  async #runEmbedder(embedder, text, role = 'passage') {
+    const tokenizer = embedder.tokenizer
+    if (role === 'query' && tokenizer?.unk_token && typeof tokenizer.tokenize === 'function') {
+      const tokens = tokenizer.tokenize(text)
+      if (tokens.length && tokens.every(token => token === tokenizer.unk_token)) {
+        const error = new EmbeddingUnavailableError('当前模型无法识别查询文字', '请换用支持该语言的模型')
+        error.code = 'MEMPALACE_QUERY_UNKNOWN'
+        throw error
+      }
+    }
+    const result = await embedder(this.e5Q8 ? `${role}: ${text}` : text, { pooling: 'mean', normalize: true })
     const vector = new Float32Array(result.data)
     if (vector.length === 0) throw new EmbeddingUnavailableError('嵌入模型返回空向量', '重新预热模型')
     return vector
@@ -185,9 +204,9 @@ export class EmbeddingService {
   }
 
   /** Storage path: never blocks on a cold download, starts it in the background. */
-  async embedIfReady(text) {
+  async embedIfReady(text, role) {
     this.#ensureRetry('embedError', 'embedRetryAt')
-    if (this.embedder) return this.#runEmbedder(this.embedder, text)
+    if (this.embedder) return this.#runEmbedder(this.embedder, text, role)
     if (!this.embedLoading && !this.embedPromise) this.#startEmbedLoad()
     throw new EmbeddingUnavailableError('嵌入模型正在后台加载', '首次使用会下载模型；也可在设置中预热，随后重建索引')
   }
