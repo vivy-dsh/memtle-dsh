@@ -517,7 +517,7 @@ window.__ModuleLoader__.load({
             h('p', { className: 'mz-text' }, item.text)))) : null)
     }
 
-    function LedgerCard() {
+    function LedgerCard({ revision }) {
       const [scope, setScope] = useState('')
       const [limit, setLimit] = useState(50)
       const [commits, setCommits] = useState(null)
@@ -535,7 +535,7 @@ window.__ModuleLoader__.load({
           setCommits(null)
         } finally { setBusy(false) }
       }, [scope, limit])
-      useEffect(() => { void load() }, [])
+      useEffect(() => { void load() }, [revision])
       const tone = state => state === 'live' ? 'ok' : state === 'rolled_back' ? 'error' : 'warn'
       return h(Card, { title: '知识版本账本（只读）', actions: button(busy ? '读取中…' : '刷新', load, { disabled: busy }) },
         h('div', { className: 'mz-row' },
@@ -573,6 +573,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
       const [invalidateId, setInvalidateId] = useState(null)
+      const [revision, setRevision] = useState(null)
       const loadStats = useCallback(async () => {
         try {
           const data = await request('/knowledge/stats')
@@ -615,10 +616,11 @@ window.__ModuleLoader__.load({
         try {
           const saved = await request('/knowledge/entity', { name: entityDraft.name.trim(), entity_type: entityDraft.entity_type || undefined, properties })
           notify('ok', `${saved.status === 'updated' ? '实体已更新' : '实体已创建'} · r${saved.revision}`)
+          setRevision(saved.revision)
           setEntityDraft({ name: '', entity_type: 'project', properties: '{}' })
           await loadStats()
           await loadEntities()
-          await loadDetail(saved.name || selected)
+          if (selected) await loadDetail(selected)
         } catch (failure) { notify('error', failure.message) } finally { setBusy(false) }
       }
       async function addTriple() {
@@ -638,8 +640,10 @@ window.__ModuleLoader__.load({
             project: tripleDraft.project || project || undefined,
           })
           notify('ok', `事实已写入知识图谱 · r${saved.revision}`)
+          setRevision(saved.revision)
           setTripleDraft({ subject: '', predicate: '', object: '', valid_from: '', valid_to: '', confidence: 1, project })
           await loadStats()
+          await loadEntities()
           if (selected) await loadDetail(selected)
         } catch (failure) { notify('error', failure.message) } finally { setBusy(false) }
       }
@@ -652,12 +656,11 @@ window.__ModuleLoader__.load({
         setBusy(true)
         try {
           const saved = await request('/knowledge/invalidate', {
-            subject: fact.subject,
-            predicate: fact.predicate,
-            object: fact.object,
+            id: fact.id,
             ended: new Date().toISOString(),
           })
           notify('ok', `事实已标记为失效 · r${saved.revision}`)
+          setRevision(saved.revision)
           setInvalidateId(null)
           await loadStats()
           if (selected) await loadDetail(selected)
@@ -715,7 +718,7 @@ window.__ModuleLoader__.load({
                 h('td', null, fact.valid_to ? h(Badge, { kind: 'warn' }, '已失效') : button(invalidateId === fact.id ? '再次点击确认' : '标记失效', () => invalidate(fact), { kind: 'link', className: 'danger', disabled: busy }))))))),
           h('h3', { className: 'mz-card-subtitle' }, '实体时间线'),
           timeline.length === 0 ? h('p', { className: 'mz-hint' }, '暂无时间线。') : timeline.map(fact => h('div', { key: fact.id, className: 'mz-timeline' }, h('span', null, `${fact.valid_from || fact.created_at} → ${fact.valid_to || '现在'}`), h('span', null, `${fact.subject} ${fact.predicate} ${fact.object}`)))) : null,
-        h(LedgerCard))
+        h(LedgerCard, { revision }))
     }
 
     function PalaceTab({ notify, onOpenProject }) {
