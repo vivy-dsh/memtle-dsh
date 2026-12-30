@@ -253,7 +253,7 @@ function createManagement(React, palace, css) {
         !semantic && pick('时间', 'days', [['', '全部时间'], ['7', '近 7 天'], ['30', '近 30 天'], ['90', '近 90 天']]),
         !semantic && pick('排序', 'sort', [['newest', '最新优先'], ['oldest', '最早优先'], ['importance', '重要度优先']]),
         filtered && button('重置', () => change(defaults), null, 'quiet')),
-      fallback && h('p', { className: 'mp-hint', role: 'status' }, '语义不可用，已用关键词检索'),
+      fallback && h('p', { className: 'mp-hint', role: 'status' }, '未获得语义匹配，已用关键词检索'),
       semantic && !f.q.trim() ? empty('按含义查找', '输入一句话，查找意思相近的长期记忆。', null, 'search')
         : !data ? loading('正在检索档案…') : data.error ? failure(data.error, () => setRetry(retry + 1))
           : !rows.length ? empty(filtered ? '没有匹配的档案' : '还没有长期记忆',
