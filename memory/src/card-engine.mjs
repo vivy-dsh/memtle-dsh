@@ -2405,7 +2405,10 @@ export function renderMemoryCard(card, options = {}) {
     // 每轮摘要卡：进上下文的主内容。`[房间 · 时间] #编号 摘要`，全文在宫殿条目里。
     { key: 'cards', title: '## 最近记得的（每轮一张卡）', priority: 34, lines: sections.cards.slice(0, limits.cards).map((record) => cardLine(record)) },
     { key: 'firstMet', title: '## 初次相遇（和主人）', priority: 120, lines: sections.firstMet.slice(0, limits.firstMet).map((record) => recordLine(record, { platform, full })) },
-    { key: 'anchors', title: '## 永远不会忘的', priority: 100, lines: sections.anchors.slice(0, limits.anchors).map((record) => recordLine(record, { platform, full })) },
+    { key: 'anchors', title: '## 永远不会忘的', priority: 100, lines: sections.anchors.slice(0, limits.anchors).map((record) =>
+      options.compact === true && !full && record.entryId && isCard(record)
+        ? cardLine(record)
+        : recordLine(record, { platform, full })) },
     { key: 'initial', title: '## 最初的日子（和主人）', priority: 45, lines: sections.initial.slice(0, limits.initial).map((record) => recordLine(record, { platform, full })) },
     { key: 'owner', title: '## 和主人（管理员）的记忆', priority: 40, lines: sections.owner.slice(0, limits.owner).map((record) => recordLine(record, { platform, full })) },
     { key: 'recent', title: '## 最近记得的', priority: 30, lines: sections.recent.slice(0, limits.recent).map((record) => recordLine(record, { platform, full })) },
