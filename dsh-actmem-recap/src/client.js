@@ -201,9 +201,9 @@ window.__ModuleLoader__.load({
 
       if (card !== null) return h(Card, { card, open, onToggle: toggle })
       if (gap === 'failed') {
-        // 终态：这一轮确实没有卡，不再显示「写入中」。下一轮会把这段材料补进新卡。
+        // 这是历史轮次的结果。后续可能跳过或合并，不承诺下一轮必定成卡。
         return h('section', { className: 'arc-card', 'data-gap': 'failed', 'aria-label': '本轮未生成记忆卡' },
-          h('span', { className: 'arc-writing', role: 'status' }, '本轮未生成记忆卡，下一轮会补'),
+          h('span', { className: 'arc-writing', role: 'status' }, '本轮未生成记忆卡，内容可合并到后续记忆卡中'),
         )
       }
       if (!writing) return null

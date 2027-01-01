@@ -114,7 +114,7 @@ export function mountRecap(ctx, config = {}, home) {
     }
   }
   const rooms = loadRoomTable(options.stateDir)
-  const inFlight = new Set()
+  const inFlight = new Map()
   // 同一轮只写一次原始账本：`turn/end` 正常只发一次，但重放事件时不该把同一句话记两遍。
   // 盘上的 key 一起读进来：插件重启后再收到同一个 `turn/end` 也不该补写第二行（F7）。
   let rawWritten
@@ -135,10 +135,18 @@ export function mountRecap(ctx, config = {}, home) {
   async function run(session, { trigger = 'auto', signal, turn, status = 'completed' } = {}) {
     const sessionId = String(session.id ?? '')
     if (sessionId.length === 0) return undefined
-    if (inFlight.has(sessionId)) return undefined
-    inFlight.add(sessionId)
+    const active = inFlight.get(sessionId)
+    if (active) {
+      // 每个会话只留最新的结束事件。重复事件不重试，真正的新轮次保留自己的结束原因。
+      if (trigger === 'auto' && Number.isInteger(turn) && turn > (active.pending?.turn ?? active.turn ?? -1)) {
+        active.pending = { session, turn, status }
+      }
+      return undefined
+    }
+    const job = { turn: Number.isInteger(turn) ? turn : latestTurn(session) }
+    inFlight.set(sessionId, job)
     try {
-      let current = Number.isInteger(turn) ? turn : undefined
+      let current = job.turn
       let record
       for (let attempt = 0; attempt < MAX_CATCH_UP_RUNS; attempt += 1) {
         try {
@@ -158,7 +166,8 @@ export function mountRecap(ctx, config = {}, home) {
           } catch { /* 标记失败不影响下一轮重试 */ }
           throw error
         }
-        if (record === undefined) break
+        // 有实际事件时交给 finally 处理，不能用本轮的完成状态推断下一轮。
+        if (job.pending || record === undefined) break
         // 这一轮交给下一张卡综合：不补写，覆盖游标已经在里面前移了。
         if (record.skipped === true) break
         // 生成期间又来了一轮：接着补，别把它留在门外。没有轮次的会话（测试替身、
@@ -166,11 +175,22 @@ export function mountRecap(ctx, config = {}, home) {
         const newest = latestTurn(session)
         if (!Number.isInteger(newest) || newest <= coveredTurn(sessionId)) break
         current = newest
+        job.turn = newest
       }
       return record
     } finally {
       inFlight.delete(sessionId)
+      const pending = job.pending
+      if (pending && pending.turn > coveredTurn(sessionId)) {
+        runAuto(pending.session, pending.turn, pending.status)
+      }
     }
+  }
+
+  function runAuto(session, turn, status) {
+    void run(session, { trigger: 'auto', turn, status }).catch(error => {
+      ctx.logger?.warn?.(`[actmem-recap] card write failed: ${describe(error)}`)
+    })
   }
 
   const handler = async invocation => {
@@ -213,9 +233,7 @@ export function mountRecap(ctx, config = {}, home) {
     captureRaw(session, turn)
     if (!options.auto) return
     if (turn !== undefined && turn <= coveredTurn(sessionId)) return
-    void run(session, { trigger: 'auto', turn, status }).catch(error => {
-      ctx.logger?.warn?.(`[actmem-recap] card write failed: ${describe(error)}`)
-    })
+    runAuto(session, turn, status)
   }
 
   /** 把这一轮的原话与回复写进原始账本；失败只告警。 */
