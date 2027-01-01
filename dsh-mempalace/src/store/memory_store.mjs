@@ -701,18 +701,36 @@ export class MemoryStore {
     return Number.isFinite(configured) && configured >= 0 ? configured : 250
   }
 
+  // Expiring the foreground wait does not cancel the provider request.
+  // Hand that same request to the background writer instead of paying twice.
+  async #embeddingForSave(text) {
+    const pending = this.#embeddingFor(text)
+    let timer
+    try {
+      return await Promise.race([
+        pending,
+        new Promise(resolve => {
+          timer = setTimeout(() => resolve({ vector: null, embedded: 0, pending }), this.#embedGraceMs())
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   /**
    * Attach the vector to a row that was persisted without one.
    *
    * Runs after the caller already has its answer, so a slow or failing model cannot delay or
    * lose the save. Failures only update the diagnostic fields; `reindex` remains the backstop.
    * @param id - memory id; @param text - the content to embed.
+   * @param pending - unfinished embedding from the foreground wait, if any.
    * @returns nothing (fire-and-forget by design).
    */
-  #attachVectorLater(id, text) {
+  #attachVectorLater(id, text, pending) {
     const run = (async () => {
       try {
-        const { vector, embedded } = await this.#embeddingFor(text)
+        const { vector, embedded } = await (pending ?? this.#embeddingFor(text))
         if (!embedded || !(vector instanceof Float32Array)) return
         const row = this.db.prepare('SELECT rowid FROM memories WHERE id = ?').get(id)
         if (!row) return
@@ -869,16 +887,7 @@ export class MemoryStore {
       // The fallback is already the documented one: `embedded=0`, keyword-searchable, and
       // `reindex` / the background top-up fills the vector later. `#embeddingFor` still owns
       // the width check and error bookkeeping.
-      let embeddedReady = null
-      let embeddedError = null
-      try {
-        embeddedReady = await Promise.race([
-          this.#embeddingFor(content),
-          // A short grace period keeps the common warm case instant without holding the write.
-          new Promise(resolve => setTimeout(() => resolve(null), this.#embedGraceMs())),
-        ])
-      } catch (error) { embeddedError = error }
-      const { vector, embedded } = embeddedReady ?? { vector: null, embedded: 0 }
+      const { vector, embedded, pending } = await this.#embeddingForSave(content)
       try {
         this.#insertMemoryAndVec({
           id,
@@ -911,13 +920,13 @@ export class MemoryStore {
             embedded, sensitive: this.#sensitiveFlag(content), embedding: vector,
           })
           this.#invalidateL1()
-          if (embedded === 0) this.#attachVectorLater(id, content)
+          if (embedded === 0) this.#attachVectorLater(id, content, pending)
           return { status: 'stored', id, embedded }
         }
         throw error
       }
       this.#invalidateL1()
-      if (embedded === 0) this.#attachVectorLater(id, content)
+      if (embedded === 0) this.#attachVectorLater(id, content, pending)
       return { status: 'stored', id, embedded }
     }
 
@@ -928,14 +937,7 @@ export class MemoryStore {
       const chunk = chunks[index]
       const hash = contentHash(chunk)
       if (this.stmts.findByHash.get(hash)) continue
-      let embeddedReady = null
-      try {
-        embeddedReady = await Promise.race([
-          this.#embeddingFor(chunk),
-          new Promise(resolve => setTimeout(() => resolve(null), this.#embedGraceMs())),
-        ])
-      } catch { /* handled below as embedded=0 */ }
-      const { vector, embedded } = embeddedReady ?? { vector: null, embedded: 0 }
+      const { vector, embedded, pending } = await this.#embeddingForSave(chunk)
       const chunkId = `mem_${baseHash}_c${index}`
       try {
         this.#insertMemoryAndVec({
@@ -955,7 +957,7 @@ export class MemoryStore {
           embedding: vector,
         })
         stored = true
-        if (embedded === 0) this.#attachVectorLater(chunkId, chunk)
+        if (embedded === 0) this.#attachVectorLater(chunkId, chunk, pending)
       } catch (error) {
         this.logger.warn?.(`dsh-mempalace: skipped chunk ${index}: ${error?.message ?? error}`)
       }
