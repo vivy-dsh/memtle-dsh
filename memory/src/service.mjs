@@ -105,6 +105,7 @@ export function createMemoryService({ stateDir, qqConfigFile = null, subject = n
     return normalizeMemoryCardConfig(JSON.parse(readFileSync(configFile, 'utf8')).memoryCard ?? {})
   }
   // cardInjection 段：记忆卡 runtime context 投递的开关与范围（默认关），见 card-prompt.mjs。
+  let cardPromptRevision = 0
   const injectionConfig = () => {
     try { return readConfigFile().cardInjection ?? {} } catch { return {} }
   }
@@ -576,6 +577,7 @@ export function createMemoryService({ stateDir, qqConfigFile = null, subject = n
     if (JSON.stringify(cfg) !== pending.config) throw new Error('Manual memory action configuration changed during recovery')
     if (card().meta.manualAction?.id === pending.id) {
       saveMemoryCardOutputs(paths, card(), cfg)
+      if (!['add','maintain','ack'].includes(pending.action)) cardPromptRevision++
       saveFullMemoryCard(paths, cfg, pending.now)
       await fs.promises.rm(manualActionFile)
       return { ok: true, recovered: true }
@@ -599,6 +601,7 @@ export function createMemoryService({ stateDir, qqConfigFile = null, subject = n
       if (evicted.length) refreshInitialState(current)
       current.meta.manualAction = { id: pending.id }
       saveMemoryCardOutputs(paths, current, cfg, pending.now)
+      if (!['add','ack'].includes(pending.action)) cardPromptRevision++
       saveFullMemoryCard(paths, cfg, pending.now)
     }
     await fs.promises.rm(manualActionFile)
@@ -848,6 +851,7 @@ export function createMemoryService({ stateDir, qqConfigFile = null, subject = n
       const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
       atomicJson(settingsPending, { version: 1, oldConfig: hash(previous), newConfig: hash(nextConfig), card: hash(currentCard), ...(!hadCard ? { initialCard: currentCard } : {}) })
       atomicJson(configFile, nextConfig)
+      cardPromptRevision++
       saveMemoryCardOutputs(paths, currentCard, next)
       await fs.promises.rm(settingsPending)
       return { ok: true, config: next }
@@ -908,6 +912,7 @@ export function createMemoryService({ stateDir, qqConfigFile = null, subject = n
       atomicJson(restorePending, { version: 1, before: restoreDigest(), after: createHash('sha256').update(target).digest('hex'), config: JSON.stringify(config()) })
       outputsReady = false
       atomicJson(paths.json, normalized)
+      cardPromptRevision++
       try {
         if (damaged) await processPending()
         const restored = card()
@@ -932,6 +937,7 @@ export function createMemoryService({ stateDir, qqConfigFile = null, subject = n
     },
     // 常驻卡注入（card-prompt.mjs）：同步取配置、卡文本与廉价指纹。
     cardInjectionConfig() { return injectionConfig() },
+    cardPromptRevision() { return cardPromptRevision },
     cardPromptConversationKey,
     cardPromptText(platform = 'qq', conversationKey = '', options = {}) { return platformCardText(platform, conversationKey, options) },
     cardPromptFingerprint(platform = 'qq', conversationKey = '') { return platformCardFingerprint(platform, conversationKey) },

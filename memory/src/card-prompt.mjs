@@ -85,25 +85,29 @@ const FROZEN_LIMIT = 500
  * **仅本机会话冻结一次**：runtime context 的内容一变，DSH 就会追加一条新的
  * `runtime-context` 用户消息并声明「替换之前的版本」。卡每轮都在变，若每轮刷新，
  * 一百轮就往会话历史里堆一百份快照（每份约 600 token），既费钱又吃掉上下文窗口。
- * 卡的作用是「会话开始时接上最近发生的事」，一次足够；会话内的延续由对话本身承担。
+ * 普通追加与例行维护沿用快照。显式纠正、遗忘或恢复后，下一次装配刷新。
  *
  * @param options.read - 同步取卡文本：`(platform, conversationKey, agent) => string`。
  * @param options.resolveConversationKey - 把当前 DSH agent 映射为 SurfCore QQ conversation key。
  * @param options.config - 同步取当前配置：`() => normalized`。
  * @param options.fingerprint - 可选的廉价指纹（如源文件 size:mtime）；命中即跳过 read。
+ * @param options.revision - 显式更正或撤回后的进程内版本。
  * @param options.warn - 读取失败时的告警出口。
  * @returns `{ text(agent), forget(sessionId) }`。
  */
-export function createCardPromptProvider({ read, config, resolveConversationKey = () => '', fingerprint = null, warn = () => {} }) {
+export function createCardPromptProvider({ read, config, resolveConversationKey = () => '', fingerprint = null, revision = () => 0, warn = () => {} }) {
   let cached = { key: null, hash: null, text: '' }
   const frozen = new Map()
+  let lastRevision
   return {
     text(agent) {
       const current = config()
-      if (!current.enabled) {
+      const nextRevision = revision()
+      if (!current.enabled || lastRevision !== nextRevision) {
+        lastRevision = nextRevision
         cached = { key: null, hash: null, text: '' }
         frozen.clear()
-        return ''
+        if (!current.enabled) return ''
       }
       if (!cardInjectionAllowed(agent, current)) return ''
       // 空文本不冻结：开会话时还没有卡，下一轮要能补上。
@@ -128,10 +132,10 @@ export function createCardPromptProvider({ read, config, resolveConversationKey 
         // 指纹包含平台和 QQ 会话；同一张卡换会话时不能复用别人的渲染结果。
         try { key = `${current.platform}:${conversationKey}:${fingerprint(current.platform, conversationKey, agent)}` } catch { key = null }
       }
-      if (key !== null && key === cached.key) return cached.text
       let text
       try {
-        text = String(read(current.platform, conversationKey, agent) ?? '').trim()
+        text = key !== null && key === cached.key ? cached.text
+          : String(read(current.platform, conversationKey, agent) ?? '').trim()
       } catch (error) {
         warn(`记忆卡注入读取失败：${error?.message ?? error}`)
         cached = { key: null, hash: null, text: '' }
@@ -152,6 +156,27 @@ export function createCardPromptProvider({ read, config, resolveConversationKey 
       frozen.delete(String(sessionId ?? '').trim())
     },
   }
+}
+
+// DSH retains previous snapshots in the journal. Project only the superseded
+// card out of the model input, keeping other contributions and real messages.
+export function projectCardHistory(messages) {
+  let latest, result
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i], source = message.source
+    if (message.role !== 'user' || source?.kind !== 'runtime-context' ||
+        source.form !== 'snapshot' || !Array.isArray(source.sections)) continue
+    const card = source.sections.find(s => s.name === CARD_CONTEXT_NAME)
+    if (latest === undefined) { latest = card?.text ?? ''; continue }
+    if (!card || card.text === latest) continue
+    result ??= messages.slice()
+    const sections = source.sections.filter(s => s.name !== CARD_CONTEXT_NAME)
+    if (!sections.length) { result[i] = null; continue }
+    const body = sections.map(s => s.text).join('\n\n').replace(/<\/system-reminder\s*>/gi, tag => '<\\' + tag.slice(1))
+    const text = '<system-reminder>\n' + body + '\n</system-reminder>'
+    result[i] = { ...message, source:{ ...source, sections }, content:[{ type:'text', text }] }
+  }
+  return result ? result.filter(Boolean) : messages
 }
 
 /**
@@ -176,10 +201,17 @@ export function registerCardPrompt(ctx, service, { warn = message => console.war
     read: (platform, conversationKey) => service.cardPromptText(platform, conversationKey, { compact: true }),
     resolveConversationKey: agent => service.cardPromptConversationKey(agent?.id),
     fingerprint: (platform, conversationKey) => service.cardPromptFingerprint(platform, conversationKey),
+    revision: () => service.cardPromptRevision?.(),
     config: () => normalizeCardInjectionConfig(service.cardInjectionConfig()),
     warn,
   })
   return ctx.inject(['systemPrompt'], scope => {
+    scope.on?.('llm/stream', (request, next) => {
+      if (!request.sessionId || !Array.isArray(request.messages)) return next()
+      const messages = projectCardHistory(request.messages)
+      if (messages === request.messages) return next()
+      return scope.llm.stream({ ...request, messages })
+    }, { prepend:true })
     scope.systemPrompt.context({
       name: CARD_CONTEXT_NAME,
       order: CARD_CONTEXT_ORDER,
