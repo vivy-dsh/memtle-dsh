@@ -290,8 +290,9 @@ async function generateAndStore(ctx, session, { options, home, card, store, cove
   const avatars = process.env.DIVA_SUBJECT_RUNTIME === '1' ? ctx.get('orchestrator')?.avatars : undefined
   const companion = card.enabled && !!avatars?.view(session)?.avatarId
   const previous = allowSkip || companion ? store.latestCard(sessionId) : undefined
+  const catchUp = allowSkip && Number.isInteger(turn) && turn > (previous?.turn ?? 0) + 1
   // Keep skipped turns, but don't turn an already recorded moment into a second card.
-  const cells = companion
+  const cells = companion || catchUp
     ? visibleCells(session, previous?.cardStored ? previous.turn : undefined, turn)
     : visibleCells(session)
   if (cells.length === 0) return undefined
@@ -343,13 +344,16 @@ async function generateAndStore(ctx, session, { options, home, card, store, cove
     maxBytes: options.historyMaxBytes,
   })
   if (prompt.length === 0) return undefined
+  const instruction = catchUp
+    ? '跨轮补记：材料可能包含之前未成卡的对话。gist 也要写清其中仍有效的称呼、代号、时间和约定，不能只写“上次的约定”。有更正以最新原话为准，不补猜缺失内容。\n\n'
+    : ''
   const target = resolveTarget(session)
   if (target === undefined) throw new Error('这个会话还没有路由过 provider/model，无法生成记忆卡')
   const started = Date.now()
   const collected = await collectStream(ctx, {
     provider: target.provider,
     model: target.model,
-    messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+    messages: [{ role: 'user', content: [{ type: 'text', text: instruction + prompt }] }],
     maxTokens: options.maxTokens,
     sessionId,
   })
