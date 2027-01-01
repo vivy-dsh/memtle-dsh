@@ -158,17 +158,17 @@ export function createCardPromptProvider({ read, config, resolveConversationKey 
   }
 }
 
-// DSH retains previous snapshots in the journal. Project only the superseded
-// card out of the model input, keeping other contributions and real messages.
-export function projectCardHistory(messages) {
+// Chat keeps the latest card. Compaction must not turn revocable cards into
+// durable prose: DSH assembles the current card again after the checkpoint.
+export function projectCardHistory(messages, purpose) {
   let latest, result
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i], source = message.source
     if (message.role !== 'user' || source?.kind !== 'runtime-context' ||
         source.form !== 'snapshot' || !Array.isArray(source.sections)) continue
     const card = source.sections.find(s => s.name === CARD_CONTEXT_NAME)
-    if (latest === undefined) { latest = card?.text ?? ''; continue }
-    if (!card || card.text === latest) continue
+    if (purpose !== 'compaction' && latest === undefined) { latest = card?.text ?? ''; continue }
+    if (!card || (purpose !== 'compaction' && card.text === latest)) continue
     result ??= messages.slice()
     const sections = source.sections.filter(s => s.name !== CARD_CONTEXT_NAME)
     if (!sections.length) { result[i] = null; continue }
@@ -208,7 +208,7 @@ export function registerCardPrompt(ctx, service, { warn = message => console.war
   return ctx.inject(['systemPrompt'], scope => {
     scope.on?.('llm/stream', (request, next) => {
       if (!request.sessionId || !Array.isArray(request.messages)) return next()
-      const messages = projectCardHistory(request.messages)
+      const messages = projectCardHistory(request.messages, request.purpose)
       if (messages === request.messages) return next()
       return scope.llm.stream({ ...request, messages })
     }, { prepend:true })

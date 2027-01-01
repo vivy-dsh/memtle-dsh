@@ -8,6 +8,27 @@ import { projectCardHistory, registerCardPrompt } from '../memory/src/card-promp
 
 process.env.DSH_SUBJECT_ID = 'subject_00000000-0000-4000-8000-000000000001'
 
+test('compaction excludes even the current card but retains user speech and unrelated sections', () => {
+  let stream
+  registerCardPrompt({ inject: (_, run) => run({
+    on: (_, fn) => { stream = fn }, llm:{ stream:request => request },
+    systemPrompt:{ context() {} },
+  }) },{})
+  const user = { role:'user', source:{ kind:'user' }, content:[{ type:'text', text:'亲口说过' }] }
+  const card = { name:'actmem:card', text:'只在卡里' }
+  const other = { name:'other', text:'别的资料' }
+  const snapshot = { role:'user', source:{ kind:'runtime-context', form:'snapshot', sections:[card,other] },
+    content:[{ type:'text', text:'只在卡里和别的资料' }] }
+  const request = { sessionId:'a', messages:[user,snapshot], purpose:'compaction' }
+  const projected = stream(request,() => request)
+  assert.doesNotMatch(JSON.stringify(projected),/只在卡里/)
+  assert.equal(projected.messages[0],user)
+  assert.match(projected.messages[1].content[0].text,/别的资料/)
+  assert.equal(stream(projected,() => projected),projected)
+  const normal = { ...request, purpose:undefined }
+  assert.equal(stream(normal,() => normal),normal)
+})
+
 test('local cards stay stable on append but reflect explicit corrections and forgetting', async t => {
   const stateDir = mkdtempSync(join(tmpdir(),'diva-card-refresh-'))
   writeFileSync(join(stateDir,'config.json'), JSON.stringify({ cardInjection:{ enabled:true } }))
